@@ -101,10 +101,10 @@ for t in ('high', 'low'):
         f = 512 // n
         halves = [h16[:, s * 512:(s + 1) * 512].reshape(n, f, n, f).astype(np.float64).mean(axis=(1, 3)) for s in (0, 1)]
         rgba = pack(np.rint(np.concatenate(halves, axis=1)).astype(np.uint32))
-    data = png(rgba)
+    b = io.BytesIO(); Image.fromarray(rgba).save(b, 'WEBP', lossless=True, quality=100, method=6, exact=True); data = b.getvalue()   # lossless WebP: about 24% under PNG, same bytes
     back = np.asarray(Image.open(io.BytesIO(data)).convert('RGBA'))
-    assert np.array_equal(back, rgba), 'DTM png round trip changed pixels'
-    put(t, f'{t}/jezero-dtm.png', data, 'jezero', 'dtm')
+    assert np.array_equal(back, rgba), 'DTM webp round trip changed pixels'
+    put(t, f'{t}/jezero-dtm.webp', data, 'jezero', 'dtm')
     man['tiers'][t]['jezero']['dtmN'] = n
 
 man['provisional'] = provisional

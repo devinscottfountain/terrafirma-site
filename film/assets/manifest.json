@@ -20,7 +20,7 @@
    "jezero": {
     "hiBump": "high/jezero-hiBump.webp",
     "ctxBump": "high/jezero-ctxBump.webp",
-    "dtm": "high/jezero-dtm.png",
+    "dtm": "high/jezero-dtm.webp",
     "dtmN": 512
    },
    "milky": "high/milkyway.webp",
@@ -45,7 +45,7 @@
    "jezero": {
     "hiBump": "low/jezero-hiBump.webp",
     "ctxBump": "low/jezero-ctxBump.webp",
-    "dtm": "low/jezero-dtm.png",
+    "dtm": "low/jezero-dtm.webp",
     "dtmN": 256
    },
    "milky": "low/milkyway.webp",
@@ -84,12 +84,12 @@
   "low/jezero-hiBump.webp": 237436,
   "high/jezero-ctxBump.webp": 145620,
   "low/jezero-ctxBump.webp": 51638,
-  "high/jezero-dtm.png": 804134,
-  "low/jezero-dtm.png": 217960
+  "high/jezero-dtm.webp": 612896,
+  "low/jezero-dtm.webp": 162078
  },
  "totals": {
-  "high": 4596343,
-  "low": 1651948
+  "high": 4405105,
+  "low": 1596066
  },
  "provisional": []
 }
