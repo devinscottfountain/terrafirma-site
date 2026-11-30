@@ -3,7 +3,7 @@
 //   node test/check-plan.mjs [--phone]
 // Node side (no GL): step boundaries, the machines' footprints (inside the site boundary and clear of each other for every t, 0.05 s apart).
 // Page side (software GL): the sequence is a pure function of t (seek and play give the same camera, ground and machines), contours sit on the
-// ground, the end frame is at target grade with no tint (JS and GPU), nothing leaves the site, the program count is flat, no NaN, both events.
+// ground, the end frame is FLAT at the target level inside the boundary with no tint (JS and GPU), cut and fill volumes balance, the site and the machines are big enough on screen, nothing leaves the site, the program count is flat, no NaN, both events.
 import { launch, serve, ORIGIN } from './lib-route.mjs';
 import * as MACH from '../solutions/sol-plan-mach.js';
 import { inSite } from '../solutions/sol-plan-surf.js';
@@ -21,7 +21,7 @@ const ok = (name, pass, info = '') => { rows.push(`${pass ? 'PASS' : 'FAIL'}  ${
   // no state value leaves its range, and the end of step 3 is at target: progress 1, tint 0
   let nan = 0; for (let t = 0; t <= TOTAL; t += 0.05) { planState(t, st); for (const k in st) if (typeof st[k] === 'number' && !Number.isFinite(st[k])) nan++; }
   planState(RUN, st);
-  ok('planState: no NaN over the loop; at 21.5 progress 1, tint 0, flow 0', nan === 0 && st.prog === 1 && st.tint === 0 && st.flow === 0, `nan ${nan} prog ${st.prog} tint ${st.tint}`);
+  ok('planState: no NaN over the loop; at 21.5 progress 1, tint 0, every pairing stream finished', nan === 0 && st.prog === 1 && st.tint === 0 && Array.from(st.pf).every(v => v === 0), `nan ${nan} prog ${st.prog} tint ${st.tint} pf ${Array.from(st.pf)}`);
 }
 
 // ---------------------------------------------------------------- node: machines (footprints on the ground plane)
@@ -78,19 +78,28 @@ const R = await page.evaluate(async ({ TOTAL, RUN, phone }) => {
   out.pure = pure;
 
   // 2) contours sit on the ground (step 1): the vertex level against the analytic ground, and the displayed height with the same lift
-  at(7.4); const g1 = P.st.gain; let worst = 0, n = 0, bad = 0; const segs = P.cSegs;
+  const THREE = await import('three'); at(7.4); const g1 = P.st.gain; let worst = 0, n = 0, bad = 0; const segs = P.cSegs;
   const H = await import('/solutions/sol-terrain.js');
   for (let i = 0; i < segs.length / 8; i += 23) for (const o of [0, 3]) { const x = segs[i * 8 + o], y = segs[i * 8 + o + 1], z = segs[i * 8 + o + 2]; const e = Math.abs(H.hF(x, z) - y); worst = Math.max(worst, e); n++; if (e > 0.08) bad++; }
   out.contour = { n, worst, bad, gain: g1, segs: segs.length / 8, onSurfaceShader: P.lineSets[0].mat.vertexShader.includes('planDisp(') && P.lineSets[2].mat.vertexShader.includes('planDisp(') };
 
-  // 3) the end of step 3: surface against target (JS, whole site 2 m grid), the tint uniform, then the same on the GPU (below)
-  at(RUN); let md = 0, cnt = 0; const PL = await import('/solutions/sol-plan-surf.js');
-  for (let x = -33; x <= 51; x += 2) for (let z = -39; z <= 24; z += 2) { md = Math.max(md, Math.abs(P.planCur(x, z) - H.hD(x, z))); cnt++; }
-  out.end = { maxDiff: md, cells: cnt, tint: q.U.uPlanA.value.z, prog: q.U.uPlanA.value.y, lift: q.U.uPlanB.value.y };
+  // 3) the end of step 3: every cell inside the boundary (2 m grid, 4 m in from the rim) at the one flat level, the tint uniform, then the same on the GPU (below); volumes balance
+  at(RUN); let md = 0, cnt = 0; const PL = await import('/solutions/sol-plan-surf.js'), lv = P.level;
+  for (let x = PL.PLAN.bx - PL.PLAN.bhx + 4; x <= PL.PLAN.bx + PL.PLAN.bhx - 4; x += 2) for (let z = PL.PLAN.bz - PL.PLAN.bhz + 4; z <= PL.PLAN.bz + PL.PLAN.bhz - 4; z += 2) { md = Math.max(md, Math.abs(P.planCur(x, z) - lv)); cnt++; }
+  out.end = { maxDiff: md, cells: cnt, level: lv, tint: q.U.uPlanA.value.z, prog: q.U.uPlanA.value.y, lift: q.U.uPlanB.value.y, cut: P.vol.cut, fill: P.vol.fill };
+  // contours inside the boundary have collapsed: the fade the line shader reads is 1 at the end and 0 at the start of step 3
+  out.fadeQ = P.lineSets.filter(L => L.mat.uniforms.uFadeQ).length;
+  // on-screen size: a camera rebuilt from the page camera (position, direction, fov, aspect)
+  const proj = (pts) => { const c = S.camState(), cam = new THREE.PerspectiveCamera(c.fov, innerWidth / innerHeight, 0.1, 2000); cam.position.fromArray(c.p); cam.lookAt(cam.position.clone().add(new THREE.Vector3().fromArray(c.d))); cam.updateMatrixWorld(true); cam.updateProjectionMatrix();
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const v of pts) { const w = v.clone().project(cam), X = (w.x + 1) / 2 * innerWidth, Y = (1 - w.y) / 2 * innerHeight; x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); } return [x0, x1, y0, y1]; };
+  const corners = []; for (let k = 0; k < 4; k++) { const x = PL.PLAN.bx + ((k & 1) ? 1 : -1) * PL.PLAN.bhx, z = PL.PLAN.bz + ((k & 2) ? 1 : -1) * PL.PLAN.bhz; corners.push(new THREE.Vector3(x, P.dispAt(x, z), z)); }
+  out.width = {}; for (const t of [4, 6, 9, 11, 14, 19]) { at(t); const b = proj(corners); out.width[t] = b[1] - b[0]; }
+  const mlen = m => { m.root.updateMatrixWorld(true); const bb = new THREE.Box3().setFromObject(m.root), pts = []; for (let k = 0; k < 8; k++) pts.push(new THREE.Vector3(k & 1 ? bb.max.x : bb.min.x, k & 2 ? bb.max.y : bb.min.y, k & 4 ? bb.max.z : bb.min.z)); const b = proj(pts); return Math.max(b[1] - b[0], b[3] - b[2]); };
+  out.mlen = {}; for (const t of [14, 15, 16, 17, 18]) { at(t); out.mlen[t] = { exc: mlen(q.exc), t0: mlen(q.trucks[0]), t1: mlen(q.trucks[1]) }; }
   at(17); out.mid = { prog: q.U.uPlanA.value.y, tint: q.U.uPlanA.value.z, flowVis: P.stream.visible };   // mid step 3: material is moving and the tint is on
 
   // 4) nothing leaves the site: machine boxes (every 0.5 s of the sim, the real objects), stream points and their destinations
-  const THREE = await import('three'), bx = new THREE.Box3(), m5 = [q.exc, q.loader, q.roller, q.trucks[0], q.trucks[1]]; let outM = 0, worstOut = 0;
+  const bx = new THREE.Box3(), m5 = [q.exc, q.loader, q.roller, q.trucks[0], q.trucks[1]]; let outM = 0, worstOut = 0;
   for (let t = 12.5; t <= RUN + 0.001; t += 0.5) { at(t); for (const m of m5) { m.root.updateMatrixWorld(true); bx.setFromObject(m.root); const dx = Math.max(PL.PLAN.bx - PL.PLAN.bhx - bx.min.x, bx.max.x - (PL.PLAN.bx + PL.PLAN.bhx), 0), dz = Math.max(PL.PLAN.bz - PL.PLAN.bhz - bx.min.z, bx.max.z - (PL.PLAN.bz + PL.PLAN.bhz), 0); worstOut = Math.max(worstOut, dx, dz); if (dx > 0.5 || dz > 0.5) outM++; } }
   const sp = P.stream.geometry.attributes.position.array, sd = P.stream.geometry.attributes.aDst.array; let outS = 0;
   for (let i = 0; i < sp.length / 3; i++) { if (!PL.inSite(sp[i * 3], sp[i * 3 + 2]) || !PL.inSite(sd[i * 2], sd[i * 2 + 1])) outS++; }
@@ -135,7 +144,7 @@ const G = await page.evaluate(async () => {
   const set = d => window.dispatchEvent(new CustomEvent('tf:solutions-plan-set', { detail: d }));
   const pts = []; for (let x = -33; x <= 51; x += 3.5) for (let z = -39; z <= 24; z += 3.5) pts.push(x, z); const N = pts.length / 2;
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3)); g.setAttribute('aXZ', new THREE.BufferAttribute(new Float32Array(pts), 2)); g.setAttribute('aI', new THREE.BufferAttribute(Float32Array.from({ length: N }, (_, i) => i), 1));
-  const mat = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { uField: q.U.uField, uFieldT: q.U.uFieldT, uPlanA: q.U.uPlanA, uPlanB: q.U.uPlanB, uN: { value: N } }, depthTest: false, depthWrite: false, transparent: false,
+  const mat = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { uField: q.U.uField, uFieldT: q.U.uFieldT, uPlanA: q.U.uPlanA, uPlanB: q.U.uPlanB, uPlanC: q.U.uPlanC, uN: { value: N } }, depthTest: false, depthWrite: false, transparent: false,
     vertexShader: `${SS.SURF_GLSL}
       in vec2 aXZ; in float aI; uniform float uN; out vec2 vH;
       void main(){ vH = vec2(planDisp(aXZ, 0.), planDisp(aXZ, 1.)); gl_PointSize = 1.; gl_Position = vec4((aI + .5)/uN*2. - 1., 0., 0., 1.); }`,
@@ -146,9 +155,9 @@ const G = await page.evaluate(async () => {
   for (const t of [5, 9, 14, 17, 21.5]) {
     set({ t, playing: false }); S.renderNow(1 / 60, 1);
     r.setRenderTarget(rt); r.setClearColor(0, 0); r.clear(); r.render(sc, cam); const buf = new Float32Array(N * 4); r.readRenderTargetPixels(rt, 0, 0, N, 1, buf); r.setRenderTarget(null);
-    let dc = 0, dt = 0, nan = 0, tgtGap = 0; const st = { gain: P.st.gain, prog: P.st.prog };
+    let dc = 0, dt = 0, nan = 0, tgtGap = 0; const st = { gain: P.st.gain, pp: P.st.pp, level: P.level }, bb = SS.PLAN;
     for (let i = 0; i < N; i++) { const x = pts[i * 2], z = pts[i * 2 + 1], jc = SS.planDisp(q.field, x, z, st, false), jt = SS.planDisp(q.field, x, z, st, true);
-      if (!Number.isFinite(buf[i * 4]) || !Number.isFinite(buf[i * 4 + 1])) nan++; dc = Math.max(dc, Math.abs(buf[i * 4] - jc)); dt = Math.max(dt, Math.abs(buf[i * 4 + 1] - jt)); tgtGap = Math.max(tgtGap, Math.abs(buf[i * 4] - buf[i * 4 + 1]) / Math.max(1e-6, P.st.gain)); }
+      if (!Number.isFinite(buf[i * 4]) || !Number.isFinite(buf[i * 4 + 1])) nan++; dc = Math.max(dc, Math.abs(buf[i * 4] - jc)); dt = Math.max(dt, Math.abs(buf[i * 4 + 1] - jt)); if (Math.abs(x - bb.bx) < bb.bhx - 4 && Math.abs(z - bb.bz) < bb.bhz - 4) tgtGap = Math.max(tgtGap, Math.abs(buf[i * 4] - (bb.yref + (P.level - bb.yref) * P.st.gain))); }
     res[t] = { dCur: dc, dTgt: dt, nan, gapToTarget: tgtGap, gain: P.st.gain, n: N };
   }
   rt.dispose(); mat.dispose(); g.dispose(); void TT;
@@ -162,7 +171,13 @@ const f = (v, d = 4) => (typeof v === 'number' ? v.toFixed(d) : String(v));
 const worst = k => R.pure.reduce((m, r) => Math.max(m, r[k]), 0);
 ok('pure function of t: seek vs play (camera, ground heights, uniforms, machine poses)', worst('cam') < 1e-3 && worst('h') < 1e-3 && worst('u') < 1e-4 && worst('m') < 1e-3, `max diffs cam ${f(worst('cam'), 6)} ground ${f(worst('h'), 6)} uniforms ${f(worst('u'), 6)} machines ${f(worst('m'), 6)} over ${R.pure.length} times`);
 ok('contours sit on the ground (step 1, lift 1): vertex level within 8 cm of the ground; the line shader drapes with the dots\' own surface function', R.contour.bad === 0 && R.contour.worst < 0.08 && R.contour.onSurfaceShader, `${R.contour.n} vertices of ${R.contour.segs} segments, worst ${f(R.contour.worst)} m, gain ${f(R.contour.gain, 2)}`);
-ok('end of step 3 (21.5 s): max |surface - target| under 1 cm, progress 1, tint uniform 0, lift 1', R.end.maxDiff < 0.01 && R.end.tint === 0 && R.end.prog === 1 && R.end.lift === 1, `max ${f(R.end.maxDiff, 6)} m over ${R.end.cells} cells, tint ${R.end.tint}`);
+ok('end of step 3 (21.5 s): the whole site inside the boundary is FLAT at the target level (max deviation under 1 cm), progress 1, tint uniform 0, lift 1', R.end.maxDiff < 0.01 && R.end.tint === 0 && R.end.prog === 1 && R.end.lift === 1, `max ${f(R.end.maxDiff, 6)} m over ${R.end.cells} cells at level ${f(R.end.level, 3)}, tint ${R.end.tint}`);
+ok('cut and fill volumes equal within 2 percent', Math.abs(R.end.cut - R.end.fill) / Math.max(R.end.cut, R.end.fill) < 0.02, `cut ${f(R.end.cut, 0)} m3, fill ${f(R.end.fill, 0)} m3`);
+ok('contour lines fade out with the progress (the line shader has the fade on the contour sets)', R.fadeQ >= 1, `${R.fadeQ} sets`);
+const wmin = Math.min(...[6, 9, 11, 14, 19].map(t => R.width[t])), wTarget = phone ? 330 : 900;
+ok(`site on screen at least ${wTarget} px wide in steps 1 to 3 (t = 6 to 19)`, wmin >= wTarget, Object.entries(R.width).map(([t, w]) => `t${t}: ${w.toFixed(0)}`).join('  '));
+const m16 = R.mlen[16], mmin = Math.min(m16.exc, m16.t0, m16.t1), mT = phone ? 40 : 60;
+ok(`machines at t = 16: on-screen length at least ${mT} px (excavator, both trucks)`, mmin >= mT, `exc ${m16.exc.toFixed(0)} truck A ${m16.t0.toFixed(0)} truck B ${m16.t1.toFixed(0)} px`);
 ok('mid step 3 (17 s): tint on, material streaming', R.mid.tint > 0.3 && R.mid.flowVis === true && R.mid.prog > 0.05 && R.mid.prog < 0.95, `prog ${f(R.mid.prog, 2)} tint ${f(R.mid.tint, 2)}`);
 ok('nothing leaves the site: machine boxes inside the boundary (+0.5 m), stream points and destinations inside', R.site.outM === 0 && R.site.outS === 0, `machine boxes out ${R.site.outM} (worst ${f(R.site.worstOut, 2)} m), stream points out ${R.site.outS} of ${R.site.np}`);
 ok('no NaN (camera, ground heights, uniforms, machines, line uniforms) over the loop', R.nan === 0, `nan ${R.nan}`);
@@ -177,7 +192,7 @@ for (const t of Object.keys(G)) {
   const g = G[t];
   ok(`GPU parity at t = ${t}: chunk vs JS mirror within 2 mm, finite`, g.dCur < 2e-3 && g.dTgt < 2e-3 && g.nan === 0, `current ${f(g.dCur, 5)} target ${f(g.dTgt, 5)} over ${g.n} points`);
 }
-ok('GPU: displayed surface equals target at 21.5 (all points within 1 cm)', G['21.5'].gapToTarget < 0.01, `max gap ${f(G['21.5'].gapToTarget, 5)} m`);
+ok('GPU: displayed surface is the flat level at 21.5 (all points inside the boundary within 1 cm)', G['21.5'].gapToTarget < 0.01, `max gap ${f(G['21.5'].gapToTarget, 5)} m`);
 ok('no page errors', errs.length === 0, errs.slice(0, 3).join(' | '));
 if (phone) ok('phone: the lighter stream (700 points)', R.site.np === 700, `np ${R.site.np}`);
 

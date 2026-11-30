@@ -7,7 +7,7 @@ import { MSAA, POST_MAX } from '../env.js';   // diagnostic switches: ?msaa=0|2|
 
 // Palette (display sRGB hex). The host can override any of these with CSS custom properties of the same name
 // (--sol-dot, --sol-cut, --sol-fill, --sol-haze, --sol-accent). Warm site palette, no red/green.
-export const PALETTE = { dot: '#ddd2c2', cut: '#e8772f', fill: '#77b4bf', haze: '#b97a4e', accent: '#f4e4c8', zone: '#97ddfb' };
+export const PALETTE = { dot: '#ddd2c2', cut: '#e8772f', fill: '#77b4bf', haze: '#b97a4e', accent: '#f4e4c8', zone: '#97ddfb', 'plan-cut': '#e5332a', 'plan-fill': '#2f7bff' };   // plan-cut / plan-fill: Planning's red and blue (the dig HUD keeps cut / fill)
 
 // The film's grade (copy of CINE_GLSL in film/post.js: ACES Hill fit, warm balance, toe lift, teal shadows, warm highlights).
 const CINE = /* glsl */ `
@@ -39,7 +39,7 @@ export function dotMaterial(THREE, U, { cull = false } = {}) {
     vertexShader: /* glsl */ `
       attribute vec4 aD;
       uniform float uT, uDensity, uMinS, uPx, uPR, uSizeK, uNear, uMaxPx;
-      uniform vec3 uWA, uWB, uSun, uCamP, uDot, uCut, uFill, uHaze, uAmb, uSunC;
+      uniform vec3 uWA, uWB, uSun, uCamP, uDot, uCut, uFill, uPCut, uPFill, uHaze, uAmb, uSunC;
       uniform vec4 uPulse, uScan, uBucket, uFog, uPit, uBoxA[6], uBoxB[6];
       varying vec4 vC;
       ${H_GLSL}
@@ -80,16 +80,13 @@ export function dotMaterial(THREE, U, { cull = false } = {}) {
         float ds = distance(p, uScan.xy), scan = exp(-pow((ds - uScan.z) / 1.6, 2.))*uScan.w;
         // Planning (w.x): the surface is on its way from the existing ground to the design (this point's share q0), shown with the relief
         // exaggerated about yref by the lift. Everywhere else this is the plain existing ground.
-        float q0 = planQ(p), hCur = mix(hE, hDs, q0*w.x), cfc = hCur - hDs, gain = mix(1., uPlanA.x, w.x);
+        float q0 = planQ(p), hCur = mix(hE, uPlanB.z, q0*w.x), cfc = hCur - uPlanB.z, gain = mix(1., uPlanA.x, w.x);
         float h = uPlanB.x + (hCur - uPlanB.x)*gain + ring*.35 + scan*.12;
         vec4 mv = modelViewMatrix*vec4(p.x, h, p.y, 1.);
         gl_Position = projectionMatrix*mv;
         // light: analytic + dug gradient, sun, terrain self-shadow, machine shadows (boxes swept along the sun)
         vec2 g = aG + fg;
-        if (w.x > .001) {   // slope of the displayed surface: existing slope toward the design slope, times the gain
-          vec2 gD = (vec2(hD(p + vec2(e, 0.), h0 + aG.x*e), hD(p + vec2(0., e), h0 + aG.y*e)) - hDs) / e;
-          g = mix(g, mix(g, gD, q0)*uPlanA.x, w.x);
-        }
+        if (w.x > .001) g = mix(g, mix(g, vec2(0.), q0)*uPlanA.x, w.x);   // slope of the displayed surface: existing slope toward flat, times the gain
         vec3 n = normalize(vec3(-g.x, 1., -g.y));
         float lam = clamp(dot(n, uSun)*.85 + .22, 0., 1.), sh = 1. - tsh*.85;   // half-lambert: grazing sun still reads the relief
         for (int k = 0; k < 6; k++) {
@@ -116,8 +113,8 @@ export function dotMaterial(THREE, U, { cull = false } = {}) {
         // plan: calm light (no hillshade on the flat drawing), tinted where the surface is off target: cut (above) in the cut colour,
         // fill (below) in the fill colour, deeper for more to move, neutral within the tolerance
         float lamP = mix(.5, lam, smoothstep(0., .5, uPlanB.y)), aT = abs(cfc);
-        float tintA = uPlanA.z*smoothstep(${PLAN.tol.toFixed(3)}, ${(PLAN.tol * 3.5).toFixed(3)}, aT)*(.55 + .45*smoothstep(.1, 1.1, aT));
-        vec3 cPlan = mix(alb*(.36 + .34*lamP)*mix(.8, 1., uPlanB.y), (cfc > 0. ? uCut : uFill)*(1.5 + .9*lamP), tintA*.88);
+        float tintA = uPlanA.z*smoothstep(${PLAN.tol.toFixed(3)}, ${(PLAN.tol * 3).toFixed(3)}, aT)*(.6 + .4*smoothstep(.1, 1.4, aT));
+        vec3 cPlan = mix(alb*(.36 + .34*lamP)*mix(.8, 1., uPlanB.y), (cfc > 0. ? uPCut : uPFill)*(1.1 + 1.1*smoothstep(.1, 1.6, aT) + .4*lamP), tintA);
         // exec: lit ground, a touch brighter so the whole site reads
         vec3 cExec = lit*1.18;
         // as built: ground the machines have dug reads as a bright fresh scan in the survey views
@@ -139,8 +136,8 @@ export function dotMaterial(THREE, U, { cull = false } = {}) {
         float a = (.74 + .26*aD.w)*(.14 + .86*fogA)*site*(1. - smoothstep(keep*.75, keep + 1e-4, aD.w));
         a *= smoothstep(uNear, uNear*2.5, dist);
         { vec2 bq = abs(p - vec2(${PLAN.bx.toFixed(1)}, ${PLAN.bz.toFixed(1)})) - vec2(${PLAN.bhx.toFixed(1)}, ${PLAN.bhz.toFixed(1)});   // Planning: the site is crisp, the land around it recedes
-          a *= mix(1., (.13 + .87*(1. - smoothstep(0., 3., max(bq.x, bq.y))))*uPlanA.w, w.x); }
-        float ps = max(aD.x, sT)*uSizeK*(1. + ring*.9 + scan*.3)*uPx / max(.1, -mv.z);
+          a *= mix(1., (.13 + .87*(1. - smoothstep(0., 3., max(bq.x, bq.y))))*uPlanA.w*mix(.3, 1., smoothstep(0., .5, uPlanB.y)), w.x); }   // dots are faint on the flat drawing (the lines carry it), full once the ground rises
+        float ps = max(aD.x, sT)*uSizeK*(1. + ring*.9 + scan*.3 + .8*tintA*w.x)*uPx / max(.1, -mv.z);   // tinted dots are bigger: the cut and fill read as fields
         if (ps < 1.1*uPR) { a *= ps / (1.1*uPR); ps = 1.1*uPR; }
         ps = min(ps, uMaxPx*uPR);
         vC = vec4(col, a);

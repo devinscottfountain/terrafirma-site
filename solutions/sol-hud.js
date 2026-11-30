@@ -238,7 +238,7 @@ export function createHud(host, words, pal, { phone = false, prMax = 2 } = {}) {
   function plan(S, a) {
     const sa = a * S.sheet;
     if (sa > 0.01) {
-      const x0 = phone ? 12 : 20, x1 = W - x0, y0 = Math.round(s0p.safeTop * H) + 8, y1 = Math.round((1 - s0p.safeBottom) * H) - 8;
+      const x0 = S.rect[0], y0 = S.rect[1], x1 = S.rect[2], y1 = S.rect[3];   // the border is sized to the site on screen, with a margin
       g.lineWidth = 1; g.strokeStyle = rgba(pal.accent, 0.5 * sa); g.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0, y1 - y0);
       g.strokeStyle = rgba(pal.accent, 0.22 * sa); g.strokeRect(x0 + 6.5, y0 + 6.5, x1 - x0 - 12, y1 - y0 - 12);
       const fs = phone ? 12 : 11, fm = phone ? 12 : 10; g.font = `600 ${fs}px ${sans}`; const w1 = g.measureText(S.title).width; g.font = `400 ${fm}px ${FONT_MONO}`; const w2 = g.measureText(S.sub).width;
@@ -247,6 +247,11 @@ export function createHud(host, words, pal, { phone = false, prMax = 2 } = {}) {
       g.strokeStyle = rgba(pal.accent, 0.5 * sa); g.strokeRect(bx + 0.5, by + 0.5, bw, bh);
       text(S.title, bx + 12, by + 19, fs, rgba(pal.accent, 0.95 * sa), { font: sans, weight: 600 });
       text(S.sub, bx + 12, by + 35, fm, rgba(pal.accent, 0.7 * sa));
+    }
+    if (sa > 0.01) {   // elevation labels on the index contours (m)
+      const fm = phone ? 12 : 10;
+      for (let i = 0; i < S.labels.length; i++) { const Lb = S.labels[i]; if (Lb.a < 0.01) continue; const w = g.measureText(Lb.text).width; g.font = `400 ${fm}px ${FONT_MONO}`;
+        g.fillStyle = rgba('#0b0f14', 0.7 * sa); g.fillRect(Lb.p[0] - w / 2 - 3, Lb.p[1] - fm + 1, w + 6, fm + 3); text(Lb.text, Lb.p[0], Lb.p[1], fm, rgba(pal.accent, 0.85 * sa * Lb.a), { align: 'center' }); }
     }
     const T = S.target;
     if (T.a > 0.01) {

@@ -134,7 +134,8 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     uBoxA: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) }, uBoxB: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
     uMoteC: { value: new THREE.Vector4(0, 0, 0, 40) }, uMoteA: { value: 1 },
     uInvP: { value: new THREE.Matrix4() }, uCamW: { value: new THREE.Matrix4() }, uSkyA: { value: 1 },
-    uPlanA: { value: new THREE.Vector4(1, 0, 0, 1) }, uPlanB: { value: new THREE.Vector4(PLAN.yref, 0, 0, 0) },   // Planning surface: gain, progress, tint, fade / yref, lift (sol-plan-surf.js)
+    uPlanA: { value: new THREE.Vector4(1, 0, 0, 1) }, uPlanB: { value: new THREE.Vector4(PLAN.yref, 0, 0, 0) }, uPlanC: { value: new THREE.Vector4() },   // Planning surface: gain, progress, tint, fade / yref, lift, flat target level / progress per pairing (sol-plan-surf.js)
+    uPCut: { value: col(pal['plan-cut']) }, uPFill: { value: col(pal['plan-fill']) },   // Planning's red and blue
   };
 
   // ------------------------------------------------------------------ ground: edit field + dot cloud
@@ -412,22 +413,22 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     for (const [x, z] of [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]) planKeyA.push(new THREE.Vector3(x, PLAN.yref, z));
     for (let j = 0; j <= 6; j++) for (let i = 0; i <= 8; i++) {
       const x = x0 + (x1 - x0) * i / 8, z = z0 + (z1 - z0) * j / 6;
-      for (const h of [hF(x, z), hD(x, z)]) planKeyB.push(new THREE.Vector3(x, PLAN.yref + (h - PLAN.yref) * PLAN.K, z));
+      planKeyB.push(new THREE.Vector3(x, PLAN.yref + (hF(x, z) - PLAN.yref) * PLAN.K, z));
     }
-    planKeyB.push(new THREE.Vector3(2, hF(2, 6) + 10, 6)); }   // the excavator's boom stands up to ~10 m
+  }
   let base2B = null, panT = 0, lastExec = false;
   function refit() {
     const asp = cw / ch;
     // plan: A the drawing (straight down, north up on wide hosts, turned a quarter on tall ones so the long axis runs down the screen) and
     // B the 3D shot (a three-quarter look; the slow orbit swings it on by up to .3 rad, so B is fitted at both ends). Both frame the site boundary
     // at the heights they show (the relief is drawn larger by PLAN.K) inside the safe insets.
-    { const yaws = asp < 0.95 ? [-Math.PI / 2 + 0.06, 0.06] : [0.06, -Math.PI / 2 + 0.06];
-      let bestA = null;
-      for (const yaw of yaws) { const c = fit(Object.assign(pose(), SHOT[0], { pitch: Math.PI / 2, fov: 14, tx: PLAN.bx, ty: PLAN.yref, tz: PLAN.bz, yaw, dist: 400 }), planKeyA); if (!bestA || c.dist < bestA.dist * 0.97) bestA = c; }
-      planA = bestA;
-      const yB = bestA.yaw - 0.3; let bestB = null;
-      for (const orb of [0, 0.3]) { const c = fit(Object.assign(pose(), SHOT[0], { tx: PLAN.bx, ty: PLAN.yref, tz: PLAN.bz, yaw: yB + orb, dist: 200 }), planKeyB); if (!bestB || c.dist > bestB.dist) bestB = c; }
-      bestB.yaw = yB; base[0] = bestB; }
+    { const yaw = asp < 0.95 ? -Math.PI / 2 : 0;   // square to the sheet: no rotation
+      planA = fit(Object.assign(pose(), SHOT[0], { pitch: Math.PI / 2, fov: 14, tx: PLAN.bx, ty: PLAN.yref, tz: PLAN.bz, yaw, dist: 400 }), planKeyA);
+      // B: sized by WIDTH (the site spans 72% of the host on wide hosts, 92% on tall ones; it may run under the heading and the tab cards as the dig view does), its middle at the
+      // middle of the safe band. Fitted at half the orbit, so the width holds within a few percent across the slow swing.
+      const c = Object.assign(pose(), SHOT[0], { tx: PLAN.bx, ty: PLAN.yref, tz: PLAN.bz, yaw: yaw - 0.3 + 0.15, dist: 300 }), xl = asp >= 1.2 ? 0.72 : 0.92;
+      for (let it = 0; it < 8; it++) { aim(fitCam, c); let k = 0.2; for (const p of planKeyB) { fv.copy(p).project(fitCam); k = Math.max(k, Math.abs(fv.x) / xl); } c.dist *= Math.pow(k, 0.9); }
+      recentre(c, planKeyB); c.yaw = yaw - 0.3; base[0] = c; }
     let best = null;
     // exec: across the line the jobs lie on (dig -> tip -> pad), so all of them spread out.
     // Tall hosts look along that diagonal instead, so it runs up the screen.
@@ -535,7 +536,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     mbox: [new Float32Array(4), new Float32Array(4), new Float32Array(4)],
     // the zone being drawn (corners on screen, snap, cursor) and the closed zone's tag (what it has dug)
     zone: { n: 0, pts: new Float32Array(dig.MAXV * 2), ok: new Uint8Array(dig.MAXV), snap: false, hov: false, h: [0, 0], pulse: 0 },
-    zoneTag: { a: 0, p: [0, 0], label: words.zone, value: '', k: 0 }, hintSub: '', hintPulse: 0, plan: { sheet: 0, title: words.planSheet.toUpperCase(), sub: words.planSub, target: { a: 0, p: [0, 0], label: words.planTarget.toUpperCase() }, zones: null }, hov: { a: 0, p: [0, 0], ok: true, soft: false, r: 12 },
+    zoneTag: { a: 0, p: [0, 0], label: words.zone, value: '', k: 0 }, hintSub: '', hintPulse: 0, plan: { sheet: 0, rect: [0, 0, 1, 1], labels: [], title: words.planSheet.toUpperCase(), sub: words.planSub, target: { a: 0, p: [0, 0], label: words.planTarget.toUpperCase() }, zones: null }, hov: { a: 0, p: [0, 0], ok: true, soft: false, r: 12 },
     cur: { a: 0, ok: false, p: [0, 0], pa: 99 } };   // the intro's cursor sprite (screen point, alpha, seconds since a press)
   const MRK_R = 1.6, pp = [0, 0], EXC_BOX = { hx: 3, hz: 3, off: 0 };
   // project the click markers and the ghost path (no allocation: straight into the preallocated arrays)
@@ -606,15 +607,21 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
   const project = (x, y, z, out) => { v3.set(x, y, z).project(camera); out[0] = (v3.x + 1) / 2 * cw; out[1] = (1 - v3.y) / 2 * ch; return v3.z < 1; };
   // Planning's HUD state (sol-hud.js plan layer): sheet border + title, the target-grade label on a corner of the target pad, the cut and fill labels
   // on the biggest cut and fill (their volumes), all inside the safe band. No allocation: strings change only when a volume does.
-  const PLH = hudState.plan, PLZ = hudState.zones, PADPT = rectPoly(SITE.pad)[0];
+  const PLH = hudState.plan, PLZ = hudState.zones;
   for (let j = 0; j < 2; j++) Object.assign(PLZ[j], { a: 0, p: [0, 0], label: (j ? words.fill : words.cut).toUpperCase(), value: '', color: j ? pal.fill : pal.cut });
-  PLH.zones = PLZ;
+  PLH.zones = PLZ; PLH.labels = plan.labels;
   let lastCut = -1, lastFill = -1;
   function planHud() {
     const S = plan.st, f = S.fade, V = plan.vol, lo = SAFE.top * ch + 18, hi = (1 - SAFE.bottom) * ch - 14;
     PLH.sheet = S.sheet * f;
-    const T = PLH.target, ty = PLAN.yref + (hD(PADPT[0], PADPT[1]) - PLAN.yref) * S.gain;
-    T.a = S.target * f > 0.01 && project(PADPT[0], ty + 0.1, PADPT[1], T.p) && T.p[1] > lo && T.p[1] < hi ? S.target * f : 0;
+    if (PLH.sheet > 0.01) {   // the sheet: the site's screen box (projected corners) plus a margin; the elevation labels on the index contours
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; const bx0 = PLAN.bx - PLAN.bhx, bz0 = PLAN.bz - PLAN.bhz;
+      for (let q = 0; q < 4; q++) { const x = bx0 + (q & 1) * 2 * PLAN.bhx, z = bz0 + (q >> 1) * 2 * PLAN.bhz; project(x, plan.dispAt(x, z), z, pp); x0 = Math.min(x0, pp[0]); y0 = Math.min(y0, pp[1]); x1 = Math.max(x1, pp[0]); y1 = Math.max(y1, pp[1]); }
+      const m = PH ? 14 : 28, R = PLH.rect; R[0] = Math.max(6, x0 - m); R[1] = Math.max(6, y0 - m); R[2] = Math.min(cw - 6, x1 + m); R[3] = Math.min(ch - 6, y1 + m);
+      for (let i = 0; i < PLH.labels.length; i++) { const Lb = PLH.labels[i]; Lb.a = project(Lb.x, plan.dispAt(Lb.x, Lb.z), Lb.z, Lb.p) ? 1 : 0; }
+    }
+    const T = PLH.target, gy = PLAN.yref + (plan.level - PLAN.yref) * S.gain;
+    T.a = S.target * f > 0.01 && project(PLAN.bx, gy + 0.1, PLAN.bz - PLAN.bhz, T.p) && T.p[1] > 8 && T.p[1] < ch - 8 ? S.target * f : 0;   // the label hangs off the plane's back edge
     const on = plan.prepped && S.labels * f > 0.01;
     const Zc = PLZ[0], Zf = PLZ[1];
     Zc.a = on && project(V.cx, plan.dispAt(V.cx, V.cz) + 0.6, V.cz, Zc.p) ? S.labels * f : 0;
