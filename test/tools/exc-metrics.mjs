@@ -115,7 +115,9 @@ export function analyze(F, { skip = 12, label = '' } = {}) {
     for (const f of F) { a1 = Math.max(a1, LIM.a1[0] - f.a1, f.a1 - LIM.a1[1]); a2 = Math.max(a2, LIM.a2[0] - f.a2, f.a2 - LIM.a2[1]); a3 = Math.max(a3, LIM.a3[0] - f.a3, f.a3 - LIM.a3[1]);
       for (let c = 0; c < 3; c++) cyl = Math.max(cyl, LIM.lmin[K[c]] - f.L[c], f.L[c] - LIM.lmax[K[c]]); if (!f.closed) open++; }
     R.limits = { a1, a2, a3, cyl, open, ok: a1 <= e && a2 <= e && a3 <= e && cyl <= e && open === 0 }; }
-  // pour only over the body: frames where the load drops outside the bed (not a side cast)
+  // pour only over the body: frames where the load drops while a truck stands in the bay but the bucket is not over its body (a side cast has no truck ready)
+  { let bad = 0, poured = 0; for (let i = 1; i < F.length; i++) { if (F[i - 1].cap - F[i].cap > 0.002 && F[i].step === 'dump') { poured++; if (F[i].truckReady && !F[i].tipOver) bad++; } }
+    R.pour = { frames: poured, outside: bad, ok: bad === 0 }; }
   return R;
 }
 
@@ -131,6 +133,7 @@ export function report(R, label = '') {
   L.push(`${mk(R.blendOk)} blending per cycle (n3 intervals, longest rest): ` + R.blend.map(b => `${b.n3}/${f(b.maxRest, 2)}${b.maxRest > 0.3 ? '@' + b.restStep : ''}`).join('  '));
   L.push(`${mk(R.cycleOk)} cycle time s: ` + R.cycle.map(t => f(t, 1)).join(' '));
   L.push(`${mk(R.safety.ok)} safety: ground (outside bite) ${f(R.safety.groundOutsideBite)} m, hinge ${f(R.safety.hinge)} m, over rails ${f(R.safety.overRails)} m, inBody frames ${R.safety.inBody}, nan ${R.safety.nan}`);
+  L.push(`${mk(R.pour.ok)} load pours only over the body: ${R.pour.frames} pouring frames, ${R.pour.outside} outside`);
   L.push(`${mk(R.limits.ok)} limits: a1 ${f(R.limits.a1, 4)} a2 ${f(R.limits.a2, 4)} a3 ${f(R.limits.a3, 4)} cyl ${f(R.limits.cyl, 4)} open ${R.limits.open}`);
   return L.join('\n');
 }
