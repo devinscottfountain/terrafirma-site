@@ -74,3 +74,15 @@ Scene to page event `tf:solutions-pick` with `detail = { key }` when a visitor c
 
 ## Mode numbers
 Scene mode indices stay 0 plan, 1 dig, 2 fleet. `home3d.js` maps `planning: 0, orchestration: 2, execution: 1` and defaults to `execution`.
+
+## Clarifications (after the page UI was built)
+- `[data-sol-ui]` wraps both blocks: a flex slot between the heading and the tab cards on desktop, `display: contents` under 992px.
+- Play button labels: `[data-when="playing"]` is the label shown WHILE playing, so its text is the action "Pause"; `[data-when="paused"]` reads "Play".
+- `tf:solutions-plan`: during the 1.5 s hold `t` stays clamped at `dur` (21.5), so the seek thumb parks at the end.
+- `screenOf(key)` returns one reused object. Callers copy `x`, `y`, `visible` before the next call.
+- `tf:solutions-run`: the page reuses one event and one detail object. The scene reads `detail.p` synchronously and keeps no reference.
+- `{ reset: true }` is sent on every loop and every time the tab or the section is left. The scene treats repeated resets as no-ops.
+- The scene accepts assigns at any time after it is ready. Before that the page's events are simply lost, and the next loop repeats them.
+- The page appends one `position: fixed` layer `[data-sol-fly]` to `body` for the flying chips and link lines.
+- Each bar holds `[data-sol-task-fill]` (created by the script if missing); the track holds `[data-sol-gantt-playhead]`.
+

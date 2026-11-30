@@ -1,0 +1,87 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Solutions UI harness</title>
+<!-- Standalone harness for webflow/solutions-ui.{html,css,js}. No Three.js: test/sol-ui-stub.js fakes the scene.
+     Serve from the repo root (python3 -m http.server) and open /test/sol-ui.html. GSAP is not committed:
+     npm i gsap into a scratch dir and symlink it as ./node_modules (not committed), or add ?cdn for jsDelivr.
+     ?noscene=1 drops window.tfSolutions, ?hidden=1 makes screenOf report visible:false. test/check-sol-ui.mjs drives this page. -->
+<script>
+  var cdn = new URLSearchParams(location.search).has('cdn');
+  document.write('<script src="' + (cdn ? 'https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js' : '/node_modules/gsap/dist/gsap.min.js') + '"><\/script>');
+</script>
+<link rel="stylesheet" href="/webflow/solutions-ui.css">
+<style>
+/* Fountwind tokens, plausible values (N px in rem) */
+:root{
+  --_spacing---1:.0625rem;--_spacing---2:.125rem;--_spacing---4:.25rem;--_spacing---8:.5rem;--_spacing---12:.75rem;--_spacing---16:1rem;
+  --_spacing---20:1.25rem;--_spacing---24:1.5rem;--_spacing---32:2rem;--_spacing---40:2.5rem;--_spacing---48:3rem;--_spacing---64:4rem;
+  --_color---black:#000;--_color---text:#f4efe6;--_color---white:#fff;--_color---surface:#0b0a09;--_color---neutral--900:#161412;--_color---brand--300:#e8743b;--_color---ring:#e8743b;
+}
+html,body{margin:0;background:var(--_color---black);color:var(--_color---text);font:16px/1.4 system-ui,sans-serif}
+.post{height:120vh}
+/* the real layout: a 100svh stage, heading over the top, ui slot in the middle, three tab cards at the bottom */
+.sol{position:relative;overflow:hidden;height:100svh;background:var(--_color---surface)}
+.stage{position:absolute;inset:0;background:radial-gradient(ellipse at 65% 50%,#1b1814,var(--_color---surface) 70%)}
+.container{position:absolute;inset:0;display:flex;flex-direction:column;gap:var(--_spacing---16);box-sizing:border-box;padding:48px 40px 32px;pointer-events:none}
+.container h2{max-width:760px;margin:0;font-size:40px;font-weight:500;line-height:1.15}
+.tabs{display:flex;gap:var(--_spacing---16);pointer-events:auto}
+.tabs button{flex:1;text-align:left;padding:var(--_spacing---24);color:#b9b9b9;font:inherit;cursor:pointer;border:1px solid color-mix(in srgb,#fff 12%,transparent);border-radius:0;
+  background:color-mix(in srgb,var(--_color---black) 45%,transparent);-webkit-backdrop-filter:blur(16px) saturate(1.2);backdrop-filter:blur(16px) saturate(1.2)}
+.tabs button[aria-selected="true"]{color:#fff;background:color-mix(in srgb,var(--_color---white) 10%,transparent)}
+/* under 992px: the stage is its own box (560, 400 under 768), the ui blocks and the cards stack below it */
+@media (max-width:991px){
+  .sol{height:auto;display:flex;flex-direction:column;gap:var(--_spacing---16);padding:24px 16px 32px}
+  .stage{position:relative;inset:auto;order:1;height:560px;margin:0 -16px}
+  .container{display:contents}
+  .container h2{order:0;font-size:28px;margin-bottom:8px}
+  .sol [data-sol-gantt],.sol [data-sol-plan]{order:2}
+  .tabs{order:3;flex-direction:column;gap:8px}
+  .tabs button{padding:16px}
+}
+@media (max-width:767px){.stage{height:400px}}
+/* fake scene */
+.dot{position:absolute;width:0;height:0}
+.dot i{position:absolute;left:-6px;top:-6px;width:12px;height:12px;border-radius:50%;background:#555;box-sizing:border-box}
+.dot b{position:absolute;left:12px;top:-8px;font:12px/16px ui-monospace,monospace;white-space:nowrap;color:#aaa}
+.dot[data-assigned] i{background:var(--c);outline:2px solid var(--c);outline-offset:4px}
+.dot[data-assigned] b{color:var(--c)}
+.dot[data-focus="on"] i{outline-width:3px;outline-offset:8px}
+.dot[data-focus="off"]{opacity:.3}
+.stub-log{position:absolute;right:16px;top:16px;max-width:42%;margin:0;font:12px/16px ui-monospace,monospace;color:#8a8478;white-space:pre-wrap;word-break:break-all;pointer-events:none}
+.stub-run{position:absolute;left:0;right:0;top:0;height:4px;background:var(--_color---brand--300);transform:scaleX(0);transform-origin:0 50%}
+@media (max-width:991px){.stub-log{display:none}}
+</style></head><body>
+<section class="sol" id="solutions" data-three="solutions">
+  <div class="stage" data-three-mount="solutions" data-stub-stage aria-hidden="true">
+    <div class="stub-run" data-stub-run></div>
+    <pre class="stub-log" data-stub-log></pre>
+  </div>
+  <div class="container">
+    <h2>Advancing construction with human-in-the-loop autonomy through Planning, Orchestration, and Operation</h2>
+    <div data-ui-slot></div>
+    <div class="tabs" data-tabs="solutions">
+      <button type="button" data-tab="planning" aria-selected="false">PLANNING<br>Mission Planner</button>
+      <button type="button" data-tab="orchestration" aria-selected="false">ORCHESTRATION<br>Mission Control</button>
+      <button type="button" data-tab="execution" aria-selected="true">EXECUTION<br>Accelerated Operations</button>
+    </div>
+  </div>
+</section>
+<div class="post"></div>
+<script src="/test/sol-ui-stub.js"></script>
+<script src="/webflow/solutions-ui.js"></script>
+<script>
+  // include the Webflow markup, then stand in for the Home page script: tabs dispatch tf:solutions (also once on load)
+  fetch('/webflow/solutions-ui.html').then(function (r) { return r.text(); }).then(function (html) {
+    var slot = document.querySelector('[data-ui-slot]');
+    slot.insertAdjacentHTML('afterend', html); slot.remove();
+    var section = document.getElementById('solutions');
+    window.__ui = initSolutionsUI(section, window.gsap);
+    var tabs = document.querySelectorAll('[data-tabs="solutions"] [data-tab]');
+    function select(mode) {
+      tabs.forEach(function (b) { b.setAttribute('aria-selected', String(b.dataset.tab === mode)); });
+      window.dispatchEvent(new CustomEvent('tf:solutions', { detail: { mode: mode } }));
+    }
+    tabs.forEach(function (b) { b.addEventListener('click', function () { select(b.dataset.tab); }); });
+    select('execution');
+    window.__ready = true;
+  });
+</script>
+</body></html>
