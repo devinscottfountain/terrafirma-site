@@ -5,9 +5,9 @@
 //   section[data-three="solutions"]#solutions   position: relative; overflow: hidden
 //   [data-three-mount="solutions"]              absolute inset-0 empty div, aria-hidden; the canvas is added inside it
 //   [data-solutions-spacer]                     still observed for layout changes (the framing now uses the safe insets)
-//   [data-sol-topo]                             optional: the topographic map art (inline SVG) and its strength (CSS opacity)
+//   [data-sol-topo]                             retired: Planning's contour lines now come from the ground (an old element is only kept hidden)
 //   [data-tabs="solutions"] [data-tab]          owned by the page script, which dispatches window "tf:solutions"
-//                                               with detail.mode = 'orchestration' | 'planning' | 'execution'
+//                                               with detail.mode = 'planning' | 'orchestration' | 'execution'
 //   data-sol-safe-top / data-sol-safe-bottom    on the section or mount: fractions of its height kept clear of the subject
 //                                               (heading on top, tabs at the bottom). Defaults .2 and .3. CSS custom
 //                                               properties --sol-safe-top / --sol-safe-bottom on the section win (per breakpoint).
@@ -20,7 +20,7 @@
 // Entries are loaded async (possibly before the DOM is parsed), so all top-level work waits for the DOM first.
 function main() {
 const qs = new URLSearchParams(location.search);
-const MODES = { planning: 0, orchestration: 1, execution: 2 };   // -> scene mode index (0 plan, 1 control, 2 exec)
+const MODES = { planning: 0, orchestration: 2, execution: 1 };   // tab -> scene mode index (0 plan sequence, 1 the dig, 2 the fleet shot). Execution is the dig (the default tab); Orchestration is the fleet shot
 const FADE_MS = 600;
 
 const root = document.querySelector('section[data-three="solutions"]');
@@ -91,7 +91,7 @@ if (!bail) {
   const frugal = !!navigator.connection?.saveData || (navigator.deviceMemory != null && navigator.deviceMemory <= 2);
   const ahead = phone && !gate && !frugal && qs.get('solahead') !== '0';
   let approached = false, pace = null;   // approached: the visitor is near the section, so the build runs at normal priority
-  let wantMode = MODES.orchestration;   // default tab; the page script's first tf:solutions event overrides it
+  let wantMode = MODES.execution;   // default tab (the dig); the page script's first tf:solutions event overrides it
   let gsapTick = null, lastTick = 0;
   const cleanups = [];
   const quality = pickQuality();

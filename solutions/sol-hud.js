@@ -226,10 +226,45 @@ export function createHud(host, words, pal, { phone = false, prMax = 2 } = {}) {
     for (const Z of list) {
       if (!Z || Z.a < 0.01) continue;
       const k = a * Z.a, [x, y] = Z.p;
-      const fz = phone ? 12 : 10.5; text(Z.label.toUpperCase(), x, y, fz, rgba(Z.color, 0.95 * k), { font: sans, weight: 600, align: 'center' });
+      const fz = phone ? 12 : 11.5; g.fillStyle = rgba('#0b0f14', 0.62 * k); g.fillRect(x - 36, y - fz - 3, 72, fz * 2 + 12);   // a plate: the labels sit over dots and contour lines
+      text(Z.label, x, y, fz, rgba(Z.color, 0.95 * k), { font: sans, weight: 600, align: 'center' });
       text(Z.value, x, y + (phone ? 16 : 15), fz, rgba(pal.accent, 0.75 * k), { align: 'center' });
     }
   }
+
+  // planning (sol-plan.js): the sheet on the flat drawing (a double border inside the safe band and a title block bottom right), the
+  // target-grade label with a leader to the target pad, and the cut / fill labels with their volumes. Text is words (data-sol-plan-*), already upper case
+  // in the state (no string work per frame).
+  function plan(S, a) {
+    const sa = a * S.sheet;
+    if (sa > 0.01) {
+      const x0 = S.rect[0], y0 = S.rect[1], x1 = S.rect[2], y1 = S.rect[3];   // the border is sized to the site on screen, with a margin
+      g.lineWidth = 1; g.strokeStyle = rgba(pal.accent, 0.5 * sa); g.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0, y1 - y0);
+      g.strokeStyle = rgba(pal.accent, 0.22 * sa); g.strokeRect(x0 + 6.5, y0 + 6.5, x1 - x0 - 12, y1 - y0 - 12);
+      const fs = phone ? 12 : 11, fm = phone ? 12 : 10; g.font = `600 ${fs}px ${sans}`; const w1 = g.measureText(S.title).width; g.font = `400 ${fm}px ${FONT_MONO}`; const w2 = g.measureText(S.sub).width;
+      const bw = Math.max(w1, w2) + 24, bh = 44, bx = x1 - 6 - bw, by = y1 - 6 - bh;
+      g.fillStyle = rgba('#0b0f14', 0.55 * sa); g.fillRect(bx, by, bw, bh);
+      g.strokeStyle = rgba(pal.accent, 0.5 * sa); g.strokeRect(bx + 0.5, by + 0.5, bw, bh);
+      text(S.title, bx + 12, by + 19, fs, rgba(pal.accent, 0.95 * sa), { font: sans, weight: 600 });
+      text(S.sub, bx + 12, by + 35, fm, rgba(pal.accent, 0.7 * sa));
+    }
+    if (sa > 0.01) {   // elevation labels on the index contours (m)
+      const fm = phone ? 12 : 10;
+      for (let i = 0; i < S.labels.length; i++) { const Lb = S.labels[i]; if (Lb.a < 0.01) continue; const w = g.measureText(Lb.text).width; g.font = `400 ${fm}px ${FONT_MONO}`;
+        g.fillStyle = rgba('#0b0f14', 0.7 * sa); g.fillRect(Lb.p[0] - w / 2 - 3, Lb.p[1] - fm + 1, w + 6, fm + 3); text(Lb.text, Lb.p[0], Lb.p[1], fm, rgba(pal.accent, 0.85 * sa * Lb.a), { align: 'center' }); }
+    }
+    const T = S.target;
+    if (T.a > 0.01) {
+      const k = a * T.a, x = T.p[0], y = T.p[1], fs = phone ? 12 : 10.5, flip = x > W * 0.5;
+      g.font = `600 ${fs}px ${sans}`; const w = g.measureText(T.label).width, lx = flip ? x - 22 : x + 22, ly = Math.max(s0p.safeTop * H + fs + 8, y - 44);
+      g.strokeStyle = rgba(pal.accent, 0.6 * k); g.beginPath(); g.moveTo(x, y); g.lineTo(lx, ly); g.lineTo(lx + (flip ? -w - 10 : w + 10), ly); g.stroke();
+      g.fillStyle = rgba(pal.accent, 0.95 * k); g.beginPath(); g.arc(x, y, 2.5, 0, Math.PI * 2); g.fill();
+      g.fillStyle = rgba('#0b0f14', 0.6 * k); g.fillRect((flip ? lx - w - 6 : lx + 6) - 4, ly - fs - 3, w + 8, fs + 8);   // a plate: the label sits over contour lines
+      text(T.label, flip ? lx - w - 6 : lx + 6, ly - 5, fs, rgba(pal.accent, 0.95 * k), { font: sans, weight: 600 });
+    }
+    zones(S.zones, a);
+  }
+  let s0p = null;
 
   return {
     canvas: cv, resize, tagOut, hintBox, get redraws() { return redraws; },
@@ -239,10 +274,10 @@ export function createHud(host, words, pal, { phone = false, prMax = 2 } = {}) {
       blank = false; redraws++;
       g.setTransform(pr, 0, 0, pr, 0, 0); g.clearRect(0, 0, W, H);
       if (s.wDig > 0.01) dig(s, s.wDig);
-      if (s.wDig > 0.01 || s.wPlan > 0.01) zoneTag(s.zoneTag, Math.max(s.wDig, s.wPlan));
+      if (s.wDig > 0.01) zoneTag(s.zoneTag, s.wDig);   // the visitor's closed zone tag: the dig view only (Planning outlines the hole itself)
       for (const O of tagOut) O[4] = 0;
       if (s.wExec > 0.01) { s0 = s; tags(s.tags, s.wExec); }
-      if (s.wPlan > 0.01) zones(s.zones, s.wPlan);
+      if (s.wPlan > 0.01 && s.plan) { s0p = s; plan(s.plan, s.wPlan); }
     },
     clear() { g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height); blank = true; },
     dispose() { cv.remove(); },
