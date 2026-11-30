@@ -486,7 +486,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     const c = Math.cos(ph), s = Math.sin(ph); tg.r = r + (TX * c - TY * s) * MS; tg.y = y + (TX * s + TY * c) * MS; tg.ph = ph;
   }
   // lowest point of the bucket under the hinge at world angle pe (m)
-  function lowH(pe) { const c = Math.cos(pe), s = Math.sin(pe); let m = 1e9; for (const [bx, by] of BKP) m = Math.min(m, (bx * s + by * c) * MS); return m; }
+  function lowH(pe) { const c = Math.cos(pe), s = Math.sin(pe); let m = 1e9; for (let i = 0; i < BKP.length; i++) m = Math.min(m, (BKP[i][0] * s + BKP[i][1] * c) * MS); return m; }   // (index loop: runs every frame, no iterator garbage)
   // the drop point for this pass: along the body from near the tail, spread over the passes, in reach
   const drop = { x: 0, z: 0, r: 0, sw: 0 }, dumpH = { r: 0, y: 0 };
   // side-cast: where a full bucket goes when no truck comes for HOLD_CAST s. Away from the bay, off any truck, out of the zone
@@ -514,7 +514,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
   const TL = Math.hypot(TX, TY) * MS;   // hinge to teeth, m: the bucket hangs this far under the hinge when it opens through vertical
   const hingeOver = (top, r = 9) => {   // the hinge height that keeps the whole bucket CLR over top while it turns from carry to open (its lowest point under the hinge, any angle on the way)
     let m = 0;   // (both for the angle the arm is at and the one it is heading for: the stick reaches out on the way)
-    for (const a of [ARM.a1 + ARM.a2, TA.a1 + TA.a2]) for (let k = 0; k <= 6; k++) m = Math.min(m, lowH(a + A3C + (A3D - A3C) * k / 6));
+    for (let j = 0; j < 2; j++) { const a = j ? TA.a1 + TA.a2 : ARM.a1 + ARM.a2; for (let k = 0; k <= 6; k++) m = Math.min(m, lowH(a + A3C + (A3D - A3C) * k / 6)); }
     return top + CLR + 0.1 - m - tiltK * r;
   };
   // travel: turn on the spot (the tracks counter-rotate) toward the goal, then drive, steering by track speed on the way; a final
