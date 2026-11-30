@@ -40,8 +40,8 @@ const OVER = 0.45;       // how far below grade a visitor's dig may go, m
 // (curled at the end of the drag), carry (curled shut, mouth up), dump (open over the truck)
 const PH = { open: -0.5, dig: -1.27, full: -2.4, carry: -2.55, dump: 0.05 };
 // carry and dump are set at the bucket joint, not in the world (the stick is at whatever angle the pose needs): curled 62 degrees under the
-// stick (29 off its stop, mouth up), opened to 45 (107 degrees of rotation, 24 off its stop). PH.carry / PH.dump: the nominal world angles.
-const A3C = -62 * Math.PI / 180, A3D = 45 * Math.PI / 180;
+// stick (29 off its stop, mouth up), opened to 50 (112 degrees of rotation, 29 off its stop). PH.carry / PH.dump: the nominal world angles.
+const A3C = -62 * Math.PI / 180, A3D = 50 * Math.PI / 180;
 // arm geometry (model units, see sol-machines.js): turret at y 1.11, boom pin at (0.95, 1.0) on it, boom 5.7, stick 2.9,
 // teeth at (1.38, -1.25) in the bucket frame
 const PIN_X = 0.95, PIN_Y = 2.11, BL = 5.7, SL = 2.9, TX = 1.38, TY = -1.25;
@@ -50,7 +50,7 @@ const PIN_X = 0.95, PIN_Y = 2.11, BL = 5.7, SL = 2.9, TX = 1.38, TY = -1.25;
 // cut depth. With the teeth at cut depth in the pit (tip 0.4 m under the turret's root plane, model) the tip runs from r 10.5 to 6.7 m
 // (world, from the turret) with the boom at 15 to 12 degrees, so the machine parks 2.5 to 3 m further back than the old tucked stroke
 // (stick 14 to 29 degrees PAST vertical, r 7.0 to 5.2). A bite is any ground on the bearing between those radii.
-const T2A = -50 * Math.PI / 180, T2B = -91 * Math.PI / 180, TD = 5.0, LIFT = 1.1;   // stick angle (turret plane) at the start and end of the fill; stroke time s
+const T2A = -50 * Math.PI / 180, T2B = -91 * Math.PI / 180, TD = 5.2, LIFT = 1.1;   // stick angle (turret plane) at the start and end of the fill; stroke time s
 const RMIN = 5, RMAX = 11.2, RWORK = 8.8;   // reach band for a target from the turret, and how far from a target it parks, m
 const D2 = Math.PI / 180;
 // travel (CAT 336 class at this scale): top speed m/s, acceleration m/s2, turn rate on the spot rad/s and its acceleration
@@ -512,7 +512,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
   }
   // how high the hinge has to be for the open bucket to clear the load (and the rails) by CLR
   const TL = Math.hypot(TX, TY) * MS;   // hinge to teeth, m: the bucket hangs this far under the hinge when it opens through vertical
-  const hingeOver = top => top + CLR + 0.1 + TL;
+  const hingeOver = top => top + CLR + 0.25 + TL;
   // travel: turn on the spot (the tracks counter-rotate) toward the goal, then drive, steering by track speed on the way; a final
   // heading turns it on the spot again. Speeds and turn rates ramp. Returns true on arrival.
   function travel(dt) {
@@ -647,7 +647,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
       }
       case 'drag': {   // the stroke: stick in from 40 degrees out to vertical, the bucket curling, the boom holding the depth
         const cap = capNow(), kS = (ARM.a1 + ARM.a2 - T2A) / (T2B - T2A);
-        kT = Math.min(1, kT + dt / TD * (load >= cap * 0.98 ? 2 : 1), Math.max(kT, kS + 0.14));   // (held back while the stick lags; a full bucket finishes the stroke at twice the pace)
+        kT = Math.min(1, kT + dt / TD * (load >= cap * 0.98 ? 2 : 1), stepT < TD * 1.6 ? Math.max(kT, kS + 0.14) : 1);   // (held back while the stick lags, for a while only: a guard holding the pose up must not stall the stroke; a full bucket finishes at twice the pace)
         tg.sw = digSw; strokeAt(kT, digSw, sk); tg.r = sk.r; tg.y = sk.y; tg.ph = sk.ph;
         if (kT >= 1) {
           if (op.zone && op.took < 0.04 && job.bi >= 0) markDead(job.bi);   // that spot will not cut: stop trying it
@@ -683,13 +683,13 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
         const D = dropPoint(T), top = Math.max(bayArc().top, bedI.floor + haul.heapTop(T));
         tg.sw = D.sw; const e = Math.abs(wrap(cur.sw - D.sw));
         if (e > 0.9) carryPose(top); else hingeRel(D.r - 0.35, hingeOver(top), A3C);   // (carried tucked, the stick reaches out and the boom tops out over the last 50 degrees)
-        if (e < 0.3 && Math.hypot(hinge.r - hinge.tr, hinge.y - hinge.ty) < 0.45) { dumpAt.x = D.x; dumpAt.z = D.z; dumpAt.on = true; go('dump'); }   // (the last 17 degrees of the swing)
+        if (e < 0.36 && Math.hypot(hinge.r - hinge.tr, hinge.y - hinge.ty) < 0.45) { dumpAt.x = D.x; dumpAt.z = D.z; dumpAt.on = true; go('dump'); }   // (the last 20 degrees of the swing)
         break;
       }
       case 'dump': {   // open over the body as the swing comes to rest: the load leaves as it stops
-        if (haul && haul.ready && !cast.on) { const top = Math.max(bayArc().top, bedI.floor + haul.heapTop(haul.ready)); tg.sw = drop.sw; hingeRel(drop.r - 0.35, hingeOver(top), A3D); }
+        if (haul && haul.ready && !cast.on) { const top = Math.max(bayArc().top, bedI.floor + haul.heapTop(haul.ready)); tg.sw = drop.sw; hingeRel(drop.r - 0.35, hingeOver(top), A3D); if (load > 0.001 && hinge.ty - hinge.y > 0.3) hingeRel(drop.r - 0.35, hingeOver(top), Math.min(ARM.a3, A3C + 0.3)); }   // (the bucket opens once the hinge is up: opening swings the teeth down through the rails)
         else tg.ph = ARM.a1 + ARM.a2 + A3D;
-        if ((load <= 0.001 && stepT > 0.7) || stepT > 4.5) go('back');
+        if ((load <= 0.001 && stepT > 1.0) || stepT > 4.5) go('back');
         break;
       }
       case 'back': {   // swing back to the next bite with the boom down, the stick out and the bucket turning to its digging angle, all at once
@@ -731,16 +731,21 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
       if (bite && i) continue;   // in a bite only the hinge (point 0) has to stay out of the ground
       const px = BKP[i][0] - TX, py = BKP[i][1] - TY, dx = (px * c - py * s) * MS, dy = (px * s + py * c) * MS;
       along(sw, r + dx, gq);
-      for (const w of LAT) { const g = ground(gq.x + lx * w * MS, gq.z + lz * w * MS); f = Math.max(f, g + (bite ? 0.12 : CLR) - dy); }
+      for (const w of LAT) { const g = ground(gq.x + lx * w * MS, gq.z + lz * w * MS); f = Math.max(f, g + (bite ? 0.12 : CLR) - dy - tiltK * r); }   // (the machine sits tilted on the slope: the arm reaches lower or higher than the model says, in proportion to its reach)
     }
     return f;
   }
   function lowest(pe) { const c = Math.cos(pe), s = Math.sin(pe); let m = 1e9; for (const [bx, by] of BKP) m = Math.min(m, ((bx - TX) * s + (by - TY) * c) * MS); return m; }
+  let lowLock = false, lastF = 0, tiltK = 0;
   function guard(dt) {
+    tiltK = cur.r > 1 ? (tip.y - cur.y) / cur.r : 0;   // (the real tip of the last frame against the model's: the tilt of the body)
     const bite = step === 'lower' || step === 'drag' || step === 'curl';
     const la = 0.45, swA = cur.sw + vel.sw * la, rA = cur.r + vel.r * la;
     const peA = ARM.pe + clamp(tg.ph - ARM.pe, -0.5, 0.5);   // the bucket on its way open (or shut): its back swings down first
     let f = Math.max(bucketFloor(cur.sw, cur.r, ARM.pe, bite), bucketFloor(swA, rA, ARM.pe, bite), bucketFloor(cur.sw, cur.r, peA, bite), bucketFloor(tg.sw, tg.r, tg.ph, bite && step !== 'curl'));
+    // the boom does not lower while the bucket is at its floor here (the cylinders are not synchronised: a stick pulled in fast would
+    // otherwise dip the bucket into the ground on the way to a tucked pose); the stick and the curl go on, the boom follows once clear
+    lowLock = !bite && cur.y + Math.min(0, vel.y) * 0.55 < Math.max(bucketFloor(cur.sw, cur.r, ARM.pe, bite), bucketFloor(swA, rA, ARM.pe, bite)) + 0.1;
     // a truck: over its bearing (and out as far as it is), the bucket's lowest point stays CLR over its top
     for (const S of trucksArcs()) {
       if (!S.on) continue;
@@ -753,7 +758,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
         if (dir && gap > 0 && wrap(tg.sw - edge) * dir > 0) { tg.sw = wrap(edge - dir * 0.02); tg.y = Math.max(tg.y, need + 0.2); }   // hold at the edge (the servo brakes onto it) while the boom lifts
       }
     }
-    if (tg.y < f) tg.y = f;
+    lastF = f; if (tg.y < f) tg.y = f;
   }
   // after the arm moved: where the bucket really is, in the world (the machine sits tilted on the ground, the ground may have risen under
   // it). Any point of it in the ground (outside a bite; inside one, the hinge) or in a truck's top lifts it: the boom cylinder takes the
@@ -801,6 +806,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
   function armServo(dt) {
     armTargets();
     if (liftReq > 0) { ctg[0] = Math.max(ctg[0], Math.min(EXC_LIMITS.lmax.boom, cyl[0] + 0.02 + liftReq * 0.05)); liftReq = 0; }   // (a pose touching the ground: the boom extends at full speed)
+    if (lowLock && ctg[0] < cyl[0]) ctg[0] = cyl[0];   // (see guard: no lowering at the floor)
     let act = 0; for (let c = 0; c < 3; c++) { vdw[c] = cylWant(c); if (Math.abs(vdw[c]) > 0.25 * CAPS[c][vdw[c] > 0 ? 0 : 1]) act++; }
     if (Math.abs(wrap(tg.sw - cur.sw)) > 0.06 || Math.abs(vel.sw) > 0.25) act++;
     flow += ((act >= 3 ? SHARE : 1) - flow) * Math.min(1, dt / 0.3);   // (the share eases in and out: no step in any speed)
@@ -847,7 +853,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     exc.root.updateMatrixWorld(true); exc.tip.getWorldPosition(tip);
     const g = ground(tip.x, tip.z), cap = capNow();
     if (tip.y < g - 0.02 && load < cap && cur.ph < -0.6 && (step === 'lower' || step === 'drag' || step === 'curl')) {
-      const rem = field.lower(tip.x, tip.z, op.zone ? ZR : 0.85, tip.y, floorFn, Math.min(cap - load, cap * dt * 0.26));   // fills in about 3.9 s of cutting (the stroke is TD)
+      const rem = field.lower(tip.x, tip.z, op.zone ? ZR : 0.85, tip.y, floorFn, Math.min(cap - load, cap * dt * 0.225));   // fills in about 4.4 s of cutting (the stroke is TD)
       load += rem; op.took += rem; emitAcc += rem * 30 / (op.zone ? ZK : 1);
       while (emitAcc > 1) { // clods spill over the lip, dust puffs off the cut
         emitAcc -= 1; const a = rand() * 6.283, sp = 0.6 + rand() * 1.4;
@@ -1135,7 +1141,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     },
     // test hooks: corner(x, z) runs the same path as a click on the ground there (clamp included); close() / cancel() /
     // stop() as the snap click, Escape (drawing) and Escape (digging); box(ax, az, bx, bz) as a box drag released
-    qa: { cur, tg, vel, ARM, cyl, cvel, ctg, hinge, lift: qaLift, bayWhy: () => site.bay && { sc: haul.staticClear(site.bay), off: zoneOffBay(site.bay, body.x, body.z), same: site.bay === haul.bay }, get load() { return load; }, set load(v) { load = v; }, get stepName() { return step; }, zfloor, diggable, bayArc, lowest,
+    qa: { get lastF() { return lastF; }, get lowLock() { return lowLock; }, cur, tg, vel, ARM, cyl, cvel, ctg, hinge, lift: qaLift, bayWhy: () => site.bay && { sc: haul.staticClear(site.bay), off: zoneOffBay(site.bay, body.x, body.z), same: site.bay === haul.bay }, get load() { return load; }, set load(v) { load = v; }, get stepName() { return step; }, zfloor, diggable, bayArc, lowest,
       introCancel: () => introCancel(),
       corner(x, z) { const p = { x, z }, c = clampCorner(p); addCorner(p.x, p.z); return [p.x, p.z, c]; },
       box(ax, az, bx, bz) { rect(ax, az, bx, bz); return closeZone(); },

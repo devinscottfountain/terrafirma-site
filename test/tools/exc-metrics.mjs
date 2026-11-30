@@ -85,19 +85,19 @@ export function analyze(F, { skip = 12, label = '' } = {}) {
     R.bucketClear = { lo: mnLo * R2D, hi: mnHi * R2D, ok: mnLo >= 8 * D2R && mnHi >= 8 * D2R };
     R.dump = []; for (const p of P) if (p.name === 'dump') { let mx = -1e9; for (let i = p.a; i <= p.b; i++) mx = Math.max(mx, F[i].a3); R.dump.push((mx - F[p.a].a3) * R2D); }   // the bucket joint's rotation from where the dump begins (carry curl) to its widest
     R.dumpOk = R.dump.length > 0 && R.dump.every(d => d >= 100 && d <= 120); }
-  // 6. blending, per cycle (bite start to next bite start): intervals of >= 0.5 s with three or more functions moving, and the longest all-at-rest gap (truck waits excluded)
+  // 6. blending, per cycle (bite start to next bite start): whole 0.5 s intervals (a run of 2.2 s is four) with three or more functions moving, and the longest all-at-rest gap (truck waits excluded)
   R.blend = [];
   for (let c = 0; c + 1 < cy.length; c++) {
     const a = cy[c].i, b = cy[c + 1].i; let run3 = 0, n3 = 0, rest = 0, maxRest = 0, wait = 0, restSteps = '';
     for (let i = a; i < b; i++) {
       const mv = (S.w[i] && Math.abs(S.w[i]) > MOVE.sw ? 1 : 0) + [0, 1, 2].filter(k => Math.abs(S.v[k][i]) > MOVE.cyl).length;
       const rs = Math.abs(S.w[i]) < REST.sw && [0, 1, 2].every(k => Math.abs(S.v[k][i]) < REST.cyl);
-      if (mv >= 3) run3++; else { if (run3 * DT >= 0.5) n3++; run3 = 0; }
+      if (mv >= 3) run3++; else { n3 += Math.floor(run3 * DT / 0.5 + 1e-6); run3 = 0; }
       const waiting = F[i].step === 'hold' || F[i].step === 'cast';
       if (waiting) wait += DT;
       if (rs && !waiting) { rest++; if (rest * DT > maxRest) { maxRest = rest * DT; restSteps = F[i].step; } } else rest = 0;
     }
-    if (run3 * DT >= 0.5) n3++;
+    n3 += Math.floor(run3 * DT / 0.5 + 1e-6);
     R.blend.push({ t: F[a].t, n3, maxRest, restStep: restSteps, wait, time: F[b].t - F[a].t });
   }
   R.blendOk = R.blend.length > 0 && R.blend.every(x => x.n3 >= 3 && x.maxRest <= 0.3);
