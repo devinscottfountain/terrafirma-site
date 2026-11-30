@@ -22,7 +22,7 @@ html,body{margin:0;background:#000;color:#fff;font:16px/1.4 system-ui,sans-serif
 .tabs button[aria-selected="true"]{background:#151515;color:#fff}
 @media (max-width:991px){.spacer{min-height:0}.tabs{flex-direction:column}}
 /* ?layout=stage: the planned layout, a 100svh stage with the heading on top and the tab list overlaid at the bottom */
-html.lay-stage .sol{height:100svh;padding:0;box-sizing:border-box;--sol-safe-top:.3;--sol-safe-bottom:.28}
+html.lay-stage .sol{height:100svh;padding:0;box-sizing:border-box;--sol-safe-top:.3;--sol-safe-bottom:.28;--sol-plan-reserve:104px}
 html.lay-stage .container{position:absolute;inset:0;max-width:none;display:flex;flex-direction:column;justify-content:space-between;padding:48px 40px 32px}
 html.lay-stage .spacer{min-height:0;flex:1}
 html.lay-stage .tabs button{background:rgba(0,0,0,.55);backdrop-filter:blur(6px)}
@@ -43,7 +43,7 @@ html.lay-phone .tabs{order:2;flex-direction:column;gap:8px}
 html.lay-phone .tabs button{padding:16px;backdrop-filter:blur(16px) saturate(1.2);-webkit-backdrop-filter:blur(16px) saturate(1.2)}
 /* small hosts: the heading takes half the stage, so the subject sits lower (per breakpoint safe insets) */
 @media (max-height:520px){html.lay-stage .sol{--sol-safe-top:.5;--sol-safe-bottom:.3}}
-@media (max-width:991px){html.lay-stage .container{padding:32px 20px 20px}html.lay-stage .container h2{font-size:28px}html.lay-stage .tabs{flex-direction:row;gap:8px}html.lay-stage .tabs button{padding:12px;font-size:12px}}
+@media (max-width:991px){html.lay-stage .sol{--sol-plan-reserve:0px}html.lay-stage .container{padding:32px 20px 20px}html.lay-stage .container h2{font-size:28px}html.lay-stage .tabs{flex-direction:row;gap:8px}html.lay-stage .tabs button{padding:12px;font-size:12px}}
 </style>
 <script>{ const l = new URLSearchParams(location.search).get('layout'); if (l === 'stage' || l === 'tablet' || l === 'phone') document.documentElement.classList.add('lay-' + l); const h = new URLSearchParams(location.search).get('h'); if (h) document.documentElement.style.setProperty('--stage-h', h + 'px'); }</script></head><body>
 <div class="pre"></div>
@@ -53,9 +53,9 @@ html.lay-phone .tabs button{padding:16px;backdrop-filter:blur(16px) saturate(1.2
     <h2>Advancing construction with human-in-the-loop autonomy through Planning, Orchestration, and Operation</h2>
     <div class="spacer" data-solutions-spacer></div>
     <div class="tabs" data-tabs="solutions">
-      <button data-tab="planning" aria-selected="false">PLANNING<br>Mission Planner</button>
-      <button data-tab="orchestration" aria-selected="false">ORCHESTRATION<br>Mission Control</button>
-      <button data-tab="execution" aria-selected="true">EXECUTION<br>Accelerated Operations</button>
+      <button data-tab-card data-tab="planning" aria-selected="false">PLANNING<br>Mission Planner</button>
+      <button data-tab-card data-tab="orchestration" aria-selected="false">ORCHESTRATION<br>Mission Control</button>
+      <button data-tab-card data-tab="execution" aria-selected="true">EXECUTION<br>Accelerated Operations</button>
     </div>
   </div>
 </section>

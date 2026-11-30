@@ -355,6 +355,11 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     2: { pitch: 39 * DEG, fov: 30, fogD: 290, siteR: 1e4, siteW: 1, minS: 4.2, sizeK: 0.42, near: 0, moteA: 0.55, skyA: 0.85, moteW: 120, maxPx: 3.6 },
   };
   const SAFE = { top: 0.2, bottom: 0.3, ...(safe || {}) };
+  // Planning's own band (fractions of the host height from the top / bottom): under the heading when it overlays the stage (SAFE.heading > 0, from home3d), above the
+  // controls panel (SAFE.reserve) above the cards' own top (SAFE.cards, not the CSS inset). Otherwise the ordinary insets. yT / yB are the same band in NDC y.
+  const PL = { over: false, top: 0, bottom: 0, yT: 0, yB: 0 };
+  function setPL() { const h = +SAFE.heading || 0; PL.over = h > 0; PL.top = PL.over ? h : SAFE.top; PL.bottom = (PL.over && +SAFE.cards > 0 ? SAFE.cards : SAFE.bottom) + (PL.over ? (+SAFE.reserve || 0) : 0); PL.yT = 1 - 2 * PL.top; PL.yB = 2 * PL.bottom - 1; }
+  setPL();
   const TUNE = { execYaw: 1.5, execK: 1.0, digYaw: 0.95, digAhead: 6.6, digK: 1.5,
     // phones (PH): own shots for a ~390 x 400 box. dig: tighter lens and air, the camera follows the bucket by `follow` (0 home, 1 on the tip);
     // exec: a slow pan between the excavator + dozer and the dozer + roller (hold `hold` s at each end, `move` s between), `execK` air on both
@@ -385,13 +390,13 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     cam.lookAt(c.tx, c.ty, c.tz); cam.updateMatrixWorld();
   }
   // distance that keeps the key points inside the safe band (x within 92% of the width)
-  function fit(c, pts) {
-    const yT = 1 - 2 * SAFE.top, yB = 2 * SAFE.bottom - 1; c.sy = (yT + yB) / 2;
+  function fit(c, pts, band, xl = 0.92) {
+    const yT = band ? band[0] : 1 - 2 * SAFE.top, yB = band ? band[1] : 2 * SAFE.bottom - 1; c.sy = (yT + yB) / 2;
     for (let it = 0; it < 7; it++) {
       aim(fitCam, c); let k = 0.2;
       for (const p of pts) {
         fv.copy(p).project(fitCam); if (fv.z > 1) { k = Math.max(k, 2); continue; }
-        k = Math.max(k, Math.abs(fv.x) / 0.92, fv.y > c.sy ? (fv.y - c.sy) / (yT - c.sy) : (c.sy - fv.y) / (c.sy - yB));
+        k = Math.max(k, Math.abs(fv.x) / xl, fv.y > c.sy ? (fv.y - c.sy) / (yT - c.sy) : (c.sy - fv.y) / (c.sy - yB));
       }
       c.dist *= Math.pow(k, 0.85);
     }
@@ -399,8 +404,8 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
   }
   // phones: after the fit, slide the picture (lens shift) so the key points' vertical middle sits at the middle of the safe band (a wide subject
   // in a near square box would otherwise ride high and leave the lower half empty)
-  function recentre(c, pts) {
-    const yT = 1 - 2 * SAFE.top, yB = 2 * SAFE.bottom - 1; aim(fitCam, c); let lo = 1e9, hi = -1e9;
+  function recentre(c, pts, band) {
+    const yT = band ? band[0] : 1 - 2 * SAFE.top, yB = band ? band[1] : 2 * SAFE.bottom - 1; aim(fitCam, c); let lo = 1e9, hi = -1e9;
     for (const p of pts) { fv.copy(p).project(fitCam); if (fv.z < 1) { lo = Math.min(lo, fv.y); hi = Math.max(hi, fv.y); } }
     if (hi > lo) c.sy += (yT + yB) / 2 - (lo + hi) / 2;
     return c;
@@ -416,6 +421,29 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
       planKeyB.push(new THREE.Vector3(x, PLAN.yref + (hF(x, z) - PLAN.yref) * PLAN.K, z));
     }
   }
+  // planClamp: the band held for every t. A grid and the rim of the site at the heights it shows now (existing ground x the current gain) are projected; if their
+  // vertical span is more than the band the camera backs off, then the picture slides (lens shift) so the top sits at or under the band's top. Pure in t.
+  const PLAN_PITCH = 0.4, PLAN_ZP = 0.1;
+  const PLKn = [], PLKh = []; let clo = 0, chi = 0;
+  { const x0 = PLAN.bx - PLAN.bhx, z0 = PLAN.bz - PLAN.bhz, gx = 16, gz = 12;
+    for (let j = 0; j <= gz; j++) for (let i = 0; i <= gx; i++) if (i === 0 || j === 0 || i === gx || j === gz || (i % 2 === 0 && j % 2 === 0)) { const x = x0 + 2 * PLAN.bhx * i / gx, z = z0 + 2 * PLAN.bhz * j / gz; PLKn.push(x, z); PLKh.push(hF(x, z) - PLAN.yref); }
+    for (let i = 0; i < 4 * 16; i++) { const e = i >> 4, f = (i & 15) / 16, x = e === 0 ? x0 + 2 * PLAN.bhx * f : e === 2 ? x0 + 2 * PLAN.bhx * (1 - f) : e === 1 ? x0 + 2 * PLAN.bhx : x0, z = e === 1 ? z0 + 2 * PLAN.bhz * f : e === 3 ? z0 + 2 * PLAN.bhz * (1 - f) : e === 0 ? z0 : z0 + 2 * PLAN.bhz; PLKn.push(x, z); PLKh.push(hF(x, z) - PLAN.yref); } }
+  // the machines stand on the displayed ground and stand up from it: where they work, extra height over the ground (the excavator's boom, the dozer's roof and
+  // shroud, the trucks, the roller), counted by how much of the crew is in (st.mach)
+  const PLKm = []; { const g = (x0, x1, z0, z1, nx, nz, h) => { for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) PLKm.push(x0 + (x1 - x0) * i / (nx - 1), z0 + (z1 - z0) * j / (nz - 1), h); };
+    g(-6, 10, -2, 14, 3, 3, 14); g(-26, -9, -32, -17, 4, 3, 7); g(-28, -4, -1, 9, 5, 2, 6); g(-23, -11, -10, -8, 3, 1, 4); }
+  function planScan(o, gain, mach) {
+    aim(fitCam, o); clo = 1e9; chi = -1e9;
+    for (let i = 0; i < PLKh.length; i++) { fv.set(PLKn[i * 2], PLAN.yref + PLKh[i] * gain, PLKn[i * 2 + 1]).project(fitCam); if (fv.z > 1) continue; if (fv.y < clo) clo = fv.y; if (fv.y > chi) chi = fv.y; }
+    if (mach > 0.01) for (let i = 0; i < PLKm.length; i += 3) { const x = PLKm[i], z = PLKm[i + 1]; fv.set(x, PLAN.yref + (hF(x, z) - PLAN.yref) * gain + PLKm[i + 2] * mach, z).project(fitCam); if (fv.z > 1) continue; if (fv.y > chi) chi = fv.y; }
+  }
+  function planClamp(o, gain, sheet, mach) {
+    const m = 2 * (PH ? 14 : 28) / ch * sheet + 2 * 6 / ch, yT = PL.yT - m, yB = PL.yB + m;   // the sheet's margin while it shows, plus the dots' radius
+    for (let it = 0; it < 4; it++) { planScan(o, gain, mach); const span = chi - clo, avail = yT - yB; if (span <= avail + 1e-3) break; o.dist *= Math.pow(span / avail, 0.95); }
+    planScan(o, gain, mach);
+    o.sy += chi - clo > yT - yB ? (yT + yB) / 2 - (chi + clo) / 2 : chi > yT ? yT - chi : clo < yB ? yB - clo : 0;   // (the first only if it still does not fit)
+    return o;
+  }
   let base2B = null, panT = 0, lastExec = false;
   function refit() {
     const asp = cw / ch;
@@ -423,12 +451,18 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     // B the 3D shot (a three-quarter look; the slow orbit swings it on by up to .3 rad, so B is fitted at both ends). Both frame the site boundary
     // at the heights they show (the relief is drawn larger by PLAN.K) inside the safe insets.
     { const yaw = asp < 0.95 ? -Math.PI / 2 : 0;   // square to the sheet: no rotation
-      planA = fit(Object.assign(pose(), SHOT[0], { pitch: Math.PI / 2, fov: 14, tx: PLAN.bx, ty: PLAN.yref, tz: PLAN.bz, yaw, dist: 400 }), planKeyA);
-      // B: sized by WIDTH (the site spans 72% of the host on wide hosts, 92% on tall ones; it may run under the heading and the tab cards as the dig view does), its middle at the
-      // middle of the safe band. Fitted at half the orbit, so the width holds within a few percent across the slow swing.
-      const c = Object.assign(pose(), SHOT[0], { tx: PLAN.bx, ty: PLAN.yref, tz: PLAN.bz, yaw: yaw - 0.3 + 0.15, dist: 300 }), xl = asp >= 1.2 ? 0.72 : 0.92;
-      for (let it = 0; it < 8; it++) { aim(fitCam, c); let k = 0.2; for (const p of planKeyB) { fv.copy(p).project(fitCam); k = Math.max(k, Math.abs(fv.x) / xl); } c.dist *= Math.pow(k, 0.9); }
-      recentre(c, planKeyB); c.yaw = yaw - 0.3; base[0] = c; }
+      const mA = PL.over ? 2 * (PH ? 14 : 28) / ch : 0;   // the drawing's sheet border sits a margin outside the site, and inside the band too
+      planA = fit(Object.assign(pose(), SHOT[0], { pitch: Math.PI / 2, fov: 14, tx: PLAN.bx, ty: PLAN.yref, tz: PLAN.bz, yaw, dist: 400 }), planKeyA, PL.over ? [PL.yT - mA, PL.yB + mA] : undefined);
+      const c = Object.assign(pose(), SHOT[0], { tx: PLAN.bx, ty: PLAN.yref, tz: PLAN.bz, yaw: yaw - 0.3 + 0.15, dist: 300 });
+      if (PL.over) {   // overlay layout: a low, wide shot that fills the band under the heading (planClamp holds the band every frame while it orbits and pushes in)
+        c.pitch = PLAN_PITCH; const e = 0.1 * (PL.yT - PL.yB); fit(c, planKeyB, [PL.yT + e, PL.yB - e], 0.98); c.zp = PLAN_ZP;   // fitted a little over the band: where the orbit's foreshortening is least, planClamp backs off to the limit
+      } else {
+        // B: sized by WIDTH (the site spans 72% of the host on wide hosts, 92% on tall ones), its middle at the middle of the safe band. Fitted at half the orbit, so the width holds within a few percent across the slow swing.
+        const xl = asp >= 1.2 ? 0.72 : 0.92;
+        for (let it = 0; it < 8; it++) { aim(fitCam, c); let k = 0.2; for (const p of planKeyB) { fv.copy(p).project(fitCam); k = Math.max(k, Math.abs(fv.x) / xl); } c.dist *= Math.pow(k, 0.9); }
+        recentre(c, planKeyB);
+      }
+      c.yaw = yaw - 0.3; base[0] = c; }
     let best = null;
     // exec: across the line the jobs lie on (dig -> tip -> pad), so all of them spread out.
     // Tall hosts look along that diagonal instead, so it runs up the screen.
@@ -470,7 +504,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     return out;
   }
   function target(m, dt) {
-    if (m === 0) return planCam(plan.st, planA, base[0], live[0]);   // Planning: the sequence's own camera (drawing -> 3D plan shot -> slow orbit)
+    if (m === 0) { const o = planCam(plan.st, planA, base[0], live[0]); return PL.over ? planClamp(o, plan.st.gain, Math.min(1, plan.st.sheet * plan.st.fade * 8), Math.min(1, plan.st.mach * 6)) : o; }   // Planning: the sequence's own camera (drawing -> 3D plan shot -> slow orbit)
     const o = Object.assign(live[m], base[m]);
     if (m === 1) {
       const T = dig.telemetry(tel);
@@ -612,16 +646,16 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
   PLH.zones = PLZ; PLH.labels = plan.labels;
   let lastCut = -1, lastFill = -1;
   function planHud() {
-    const S = plan.st, f = S.fade, V = plan.vol, lo = SAFE.top * ch + 18, hi = (1 - SAFE.bottom) * ch - 14;
+    const S = plan.st, f = S.fade, V = plan.vol, lo = PL.top * ch + 18, hi = (1 - PL.bottom) * ch - 24;
     PLH.sheet = S.sheet * f;
     if (PLH.sheet > 0.01) {   // the sheet: the site's screen box (projected corners) plus a margin; the elevation labels on the index contours
       let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; const bx0 = PLAN.bx - PLAN.bhx, bz0 = PLAN.bz - PLAN.bhz;
       for (let q = 0; q < 4; q++) { const x = bx0 + (q & 1) * 2 * PLAN.bhx, z = bz0 + (q >> 1) * 2 * PLAN.bhz; project(x, plan.dispAt(x, z), z, pp); x0 = Math.min(x0, pp[0]); y0 = Math.min(y0, pp[1]); x1 = Math.max(x1, pp[0]); y1 = Math.max(y1, pp[1]); }
       const m = PH ? 14 : 28, R = PLH.rect; R[0] = Math.max(6, x0 - m); R[1] = Math.max(6, y0 - m); R[2] = Math.min(cw - 6, x1 + m); R[3] = Math.min(ch - 6, y1 + m);
-      for (let i = 0; i < PLH.labels.length; i++) { const Lb = PLH.labels[i]; Lb.a = project(Lb.x, plan.dispAt(Lb.x, Lb.z), Lb.z, Lb.p) ? 1 : 0; }
+      for (let i = 0; i < PLH.labels.length; i++) { const Lb = PLH.labels[i]; Lb.a = project(Lb.x, plan.dispAt(Lb.x, Lb.z), Lb.z, Lb.p) && Lb.p[1] > PL.top * ch + 14 && Lb.p[1] < (1 - PL.bottom) * ch - 6 ? 1 : 0; }
     }
     const T = PLH.target, gy = PLAN.yref + (plan.level - PLAN.yref) * S.gain;
-    T.a = S.target * f > 0.01 && project(PLAN.bx, gy + 0.1, PLAN.bz - PLAN.bhz, T.p) && T.p[1] > 8 && T.p[1] < ch - 8 ? S.target * f : 0;   // the label hangs off the plane's back edge
+    T.a = S.target * f > 0.01 && project(PLAN.bx, gy + 0.1, PLAN.bz - PLAN.bhz, T.p) && T.p[1] > PL.top * ch + 4 && T.p[1] < (1 - PL.bottom) * ch - 52 ? S.target * f : 0;   // the label hangs off the plane's back edge
     const on = plan.prepped && S.labels * f > 0.01;
     const Zc = PLZ[0], Zf = PLZ[1];
     Zc.a = on && project(V.cx, plan.dispAt(V.cx, V.cz) + 0.6, V.cz, Zc.p) ? S.labels * f : 0;
@@ -908,6 +942,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
       const t = +o.top, b = +o.bottom;
       if (Number.isFinite(t)) SAFE.top = Math.min(0.45, Math.max(0, t));
       if (Number.isFinite(b)) SAFE.bottom = Math.min(0.6, Math.max(0, b));
+      SAFE.heading = Math.max(0, +o.heading || 0); SAFE.cards = Math.max(0, +o.cards || 0); SAFE.reserve = Math.max(0, +o.reserve || 0); setPL();
       edges(); refit();
     },
     // kept for the old page contract; the framing now comes from setSafe

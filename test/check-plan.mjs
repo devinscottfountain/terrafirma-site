@@ -98,6 +98,29 @@ const R = await page.evaluate(async ({ TOTAL, RUN, phone }) => {
   out.mlen = {}; for (const t of [14, 15, 16, 17, 18]) { at(t); out.mlen[t] = { exc: mlen(q.exc), t0: mlen(q.trucks[0]), t1: mlen(q.trucks[1]) }; }
   at(17); out.mid = { prog: q.U.uPlanA.value.y, tint: q.U.uPlanA.value.z, flowVis: P.stream.visible };   // mid step 3: material is moving and the tint is on
 
+  // 3b) the band: every 0.25 s, the highest and lowest on-screen point of the boundary (rim and grid at the displayed heights), the machines, the labels and the sheet,
+  //     against the heading's bottom + 24 px (top limit) and the cards' top - the controls reserve (bottom limit); only on the stage layout, where the heading overlays the stage
+  { const stg = document.querySelector('#solutions .stage') || document.querySelector('#solutions'), sr = stg.getBoundingClientRect(), hd = document.querySelector('#solutions h1, #solutions h2, #solutions h3'), hb = hd.getBoundingClientRect().bottom - sr.top;
+    const cards = [...document.querySelectorAll('#solutions .tabs button')].map(b => b.getBoundingClientRect().top - sr.top), cardTop = Math.min(...cards);
+    const reserve = parseFloat(getComputedStyle(document.getElementById('solutions')).getPropertyValue('--sol-plan-reserve')) || 0;
+    const topLim = hb + 24, botLim = cardTop - reserve, over = hb > 0;
+    let hi = 1e9, lo = -1e9, hiAt = '', loAt = '', wMin = 1e9, wMax = 0; const W = innerWidth, Hh = innerHeight, THREE2 = THREE, pt = new THREE2.Vector3();
+    const rim = []; for (let i = 0; i < 64; i++) { const e = i >> 4, f = (i & 15) / 16, x = e === 0 ? -34 + 86 * f : e === 2 ? 52 - 86 * f : e === 1 ? 52 : -34, z = e === 1 ? -39.5 + 64 * f : e === 3 ? 24.5 - 64 * f : e === 0 ? -39.5 : 24.5; rim.push([x, z]); }
+    for (let t = 0; t <= TOTAL + 1e-6; t += 0.25) {
+      at(t); const cm = q.camera, v = []; const add = (x, y, z, dy0, dy1, tag) => { pt.set(x, y, z).project(cm); const Y = (1 - pt.y) / 2 * Hh; v.push([Y + dy0, Y + dy1, tag, (pt.x + 1) / 2 * W]); };
+      for (const [x, z] of rim) add(x, P.dispAt(x, z), z, -3, 3, 'rim');
+      let xs0 = 1e9, xs1 = -1e9; for (const [x, z] of rim) { pt.set(x, P.dispAt(x, z), z).project(cm); const X = (pt.x + 1) / 2 * W; xs0 = Math.min(xs0, X); xs1 = Math.max(xs1, X); } wMin = Math.min(wMin, xs1 - xs0); if (t >= 6 && t <= 19) wMax = Math.max(wMax, 0);
+      for (const m of [q.exc, q.loader, q.roller, q.trucks[0], q.trucks[1]]) { if (!m.root.visible) continue; m.root.updateMatrixWorld(true); const bb = new THREE2.Box3().setFromObject(m.root); for (let k = 0; k < 8; k++) add(k & 1 ? bb.max.x : bb.min.x, k & 2 ? bb.max.y : bb.min.y, k & 4 ? bb.max.z : bb.min.z, 0, 0, 'machine'); }
+      const hs = q.hudState.plan, sa = hs.sheet || 0;
+      if (sa > 0.01) { v.push([hs.rect[1], hs.rect[3], 'sheet', 0]); }
+      const T = hs.target; if (T.a > 0.01) v.push([T.p[1] - 3, T.p[1] + 44, 'target label', 0]);
+      for (const Z of q.hudState.zones) if (Z && Z.a > 0.01) v.push([Z.p[1] - 15, Z.p[1] + 21, 'zone label', 0]);
+      for (const L of hs.labels) if (L.a > 0.01) v.push([L.p[1] - 10, L.p[1] + 3, 'elevation label', 0]);
+      for (const [a, b2, tag] of v) { if (a < hi) { hi = a; hiAt = tag + '@' + t.toFixed(2); } if (b2 > lo) { lo = b2; loAt = tag + '@' + t.toFixed(2); } }
+    }
+    out.band = { over, topLim, botLim, hi, lo, hiAt, loAt, hb, cardTop, reserve, wMin };
+  }
+
   // 4) nothing leaves the site: machine boxes (every 0.5 s of the sim, the real objects), stream points and their destinations
   const bx = new THREE.Box3(), m5 = [q.exc, q.loader, q.roller, q.trucks[0], q.trucks[1]]; let outM = 0, worstOut = 0;
   for (let t = 12.5; t <= RUN + 0.001; t += 0.5) { at(t); for (const m of m5) { m.root.updateMatrixWorld(true); bx.setFromObject(m.root); const dx = Math.max(PL.PLAN.bx - PL.PLAN.bhx - bx.min.x, bx.max.x - (PL.PLAN.bx + PL.PLAN.bhx), 0), dz = Math.max(PL.PLAN.bz - PL.PLAN.bhz - bx.min.z, bx.max.z - (PL.PLAN.bz + PL.PLAN.bhz), 0); worstOut = Math.max(worstOut, dx, dz); if (dx > 0.5 || dz > 0.5) outM++; } }
@@ -174,11 +197,15 @@ ok('contours sit on the ground (step 1, lift 1): vertex level within 8 cm of the
 ok('end of step 3 (21.5 s): the whole site inside the boundary is FLAT at the target level (max deviation under 1 cm), progress 1, tint uniform 0, lift 1', R.end.maxDiff < 0.01 && R.end.tint === 0 && R.end.prog === 1 && R.end.lift === 1, `max ${f(R.end.maxDiff, 6)} m over ${R.end.cells} cells at level ${f(R.end.level, 3)}, tint ${R.end.tint}`);
 ok('cut and fill volumes equal within 2 percent', Math.abs(R.end.cut - R.end.fill) / Math.max(R.end.cut, R.end.fill) < 0.02, `cut ${f(R.end.cut, 0)} m3, fill ${f(R.end.fill, 0)} m3`);
 ok('contour lines fade out with the progress (the line shader has the fade on the contour sets)', R.fadeQ >= 1, `${R.fadeQ} sets`);
-const wmin = Math.min(...[6, 9, 11, 14, 19].map(t => R.width[t])), wTarget = phone ? 330 : 900;
+const wmin = Math.min(...[6, 9, 11, 14, 19].map(t => R.width[t])), wTarget = phone ? 330 : 820;
 ok(`site on screen at least ${wTarget} px wide in steps 1 to 3 (t = 6 to 19)`, wmin >= wTarget, Object.entries(R.width).map(([t, w]) => `t${t}: ${w.toFixed(0)}`).join('  '));
 const m16 = R.mlen[16], mmin = Math.min(m16.exc, m16.t0, m16.t1), mT = phone ? 40 : 60;
 ok(`machines at t = 16: on-screen length at least ${mT} px (excavator, both trucks)`, mmin >= mT, `exc ${m16.exc.toFixed(0)} truck A ${m16.t0.toFixed(0)} truck B ${m16.t1.toFixed(0)} px`);
 ok('mid step 3 (17 s): tint on, material streaming', R.mid.tint > 0.3 && R.mid.flowVis === true && R.mid.prog > 0.05 && R.mid.prog < 0.95, `prog ${f(R.mid.prog, 2)} tint ${f(R.mid.tint, 2)}`);
+if (R.band.over) {
+  ok('band: for every t (0.25 s steps) the highest point of the site, machines, labels and sheet is below the heading bottom + 24 px', R.band.hi >= R.band.topLim - 0.5, `highest ${R.band.hi.toFixed(1)} px (${R.band.hiAt}) against limit ${R.band.topLim.toFixed(1)} (heading bottom ${R.band.hb.toFixed(1)})`);
+  ok('band: for every t the lowest point is above the cards top minus the controls reserve', R.band.lo <= R.band.botLim + 0.5, `lowest ${R.band.lo.toFixed(1)} px (${R.band.loAt}) against limit ${R.band.botLim.toFixed(1)} (cards ${R.band.cardTop.toFixed(1)} - reserve ${R.band.reserve})`);
+}
 ok('nothing leaves the site: machine boxes inside the boundary (+0.5 m), stream points and destinations inside', R.site.outM === 0 && R.site.outS === 0, `machine boxes out ${R.site.outM} (worst ${f(R.site.worstOut, 2)} m), stream points out ${R.site.outS} of ${R.site.np}`);
 ok('no NaN (camera, ground heights, uniforms, machines, line uniforms) over the loop', R.nan === 0, `nan ${R.nan}`);
 const ev = R.ev;

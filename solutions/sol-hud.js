@@ -256,7 +256,7 @@ export function createHud(host, words, pal, { phone = false, prMax = 2 } = {}) {
     const T = S.target;
     if (T.a > 0.01) {
       const k = a * T.a, x = T.p[0], y = T.p[1], fs = phone ? 12 : 10.5, flip = x > W * 0.5;
-      g.font = `600 ${fs}px ${sans}`; const w = g.measureText(T.label).width, lx = flip ? x - 22 : x + 22, ly = Math.max(s0p.safeTop * H + fs + 8, y - 44);
+      g.font = `600 ${fs}px ${sans}`; const w = g.measureText(T.label).width, lx = flip ? x - 22 : x + 22, ly = y + 36;   // the leader runs down into the site: nothing of the label sits above its anchor on the back edge
       g.strokeStyle = rgba(pal.accent, 0.6 * k); g.beginPath(); g.moveTo(x, y); g.lineTo(lx, ly); g.lineTo(lx + (flip ? -w - 10 : w + 10), ly); g.stroke();
       g.fillStyle = rgba(pal.accent, 0.95 * k); g.beginPath(); g.arc(x, y, 2.5, 0, Math.PI * 2); g.fill();
       g.fillStyle = rgba('#0b0f14', 0.6 * k); g.fillRect((flip ? lx - w - 6 : lx + 6) - 4, ly - fs - 3, w + 8, fs + 8);   // a plate: the label sits over contour lines
