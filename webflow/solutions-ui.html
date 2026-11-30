@@ -1,0 +1,101 @@
+<!-- Solutions UI: source of truth for the DOM built in the Webflow Designer.
+     Place the .sol-ui wrapper inside the Solutions section, in the flex slot between the heading and the tab cards.
+     Desktop: the Gantt sits top left of the stage, the Planning controls sit just above the cards.
+     Under 992px the wrapper is display: contents, so both blocks are normal flow children (put it between the stage box and the cards).
+     Behaviour keys ONLY on the data-* attributes. Classes are styling (solutions-ui.css). Contract: docs/solutions-tabs-v2.md. -->
+<div class="sol-ui" data-sol-ui>
+
+  <!-- Orchestration: the schedule. Hidden unless the Orchestration tab is active. -->
+  <div class="sol-gantt" data-sol-gantt role="group" aria-label="Schedule" hidden>
+    <div class="sol-gantt__head">
+      <span class="sol-gantt__label">Schedule</span>
+      <!-- one tick element per shift; the script reads the number from the attribute -->
+      <div class="sol-gantt__shifts" data-sol-gantt-shifts="9">
+        <span class="sol-gantt__tick">1</span><span class="sol-gantt__tick">2</span><span class="sol-gantt__tick">3</span>
+        <span class="sol-gantt__tick">4</span><span class="sol-gantt__tick">5</span><span class="sol-gantt__tick">6</span>
+        <span class="sol-gantt__tick">7</span><span class="sol-gantt__tick">8</span><span class="sol-gantt__tick">9</span>
+      </div>
+    </div>
+
+    <div class="sol-gantt__body">
+      <ol class="sol-gantt__rows">
+        <!-- data-sol-task = machine key; data-start / data-end = shift numbers (1 based, inclusive).
+             The task colour is the computed color of the bar, set per row here and owned by Webflow. -->
+        <li class="sol-gantt__row" data-sol-task="dig" data-start="1" data-end="5" tabindex="0">
+          <div class="sol-gantt__who">
+            <span class="sol-gantt__name" data-sol-task-name>Cut the pad</span>
+            <span class="sol-gantt__chip" data-sol-task-chip><span data-when="unassigned">Unassigned</span><span data-when="assigned" hidden>Excavator 01</span></span>
+          </div>
+          <div class="sol-gantt__track"><div class="sol-gantt__bar" data-sol-task-bar style="color: var(--sol-ui-task-dig)"><span class="sol-gantt__fill" data-sol-task-fill></span></div></div>
+        </li>
+        <li class="sol-gantt__row" data-sol-task="truck1" data-start="1" data-end="5" tabindex="0">
+          <div class="sol-gantt__who">
+            <span class="sol-gantt__name" data-sol-task-name>Haul cut to fill</span>
+            <span class="sol-gantt__chip" data-sol-task-chip><span data-when="unassigned">Unassigned</span><span data-when="assigned" hidden>Truck 01</span></span>
+          </div>
+          <div class="sol-gantt__track"><div class="sol-gantt__bar" data-sol-task-bar style="color: var(--sol-ui-task-truck1)"><span class="sol-gantt__fill" data-sol-task-fill></span></div></div>
+        </li>
+        <li class="sol-gantt__row" data-sol-task="truck2" data-start="2" data-end="6" tabindex="0">
+          <div class="sol-gantt__who">
+            <span class="sol-gantt__name" data-sol-task-name>Haul cut to fill</span>
+            <span class="sol-gantt__chip" data-sol-task-chip><span data-when="unassigned">Unassigned</span><span data-when="assigned" hidden>Truck 02</span></span>
+          </div>
+          <div class="sol-gantt__track"><div class="sol-gantt__bar" data-sol-task-bar style="color: var(--sol-ui-task-truck2)"><span class="sol-gantt__fill" data-sol-task-fill></span></div></div>
+        </li>
+        <li class="sol-gantt__row" data-sol-task="dozer" data-start="3" data-end="8" tabindex="0">
+          <div class="sol-gantt__who">
+            <span class="sol-gantt__name" data-sol-task-name>Spread and grade fill</span>
+            <span class="sol-gantt__chip" data-sol-task-chip><span data-when="unassigned">Unassigned</span><span data-when="assigned" hidden>Dozer 02</span></span>
+          </div>
+          <div class="sol-gantt__track"><div class="sol-gantt__bar" data-sol-task-bar style="color: var(--sol-ui-task-dozer)"><span class="sol-gantt__fill" data-sol-task-fill></span></div></div>
+        </li>
+        <li class="sol-gantt__row" data-sol-task="roller" data-start="5" data-end="9" tabindex="0">
+          <div class="sol-gantt__who">
+            <span class="sol-gantt__name" data-sol-task-name>Compact fill</span>
+            <span class="sol-gantt__chip" data-sol-task-chip><span data-when="unassigned">Unassigned</span><span data-when="assigned" hidden>Roller 03</span></span>
+          </div>
+          <div class="sol-gantt__track"><div class="sol-gantt__bar" data-sol-task-bar style="color: var(--sol-ui-task-roller)"><span class="sol-gantt__fill" data-sol-task-fill></span></div></div>
+        </li>
+      </ol>
+      <!-- playhead: the script moves it across the track column while the schedule runs -->
+      <div class="sol-gantt__sweep" aria-hidden="true"><div class="sol-gantt__playhead" data-sol-gantt-playhead></div></div>
+    </div>
+
+    <div class="sol-gantt__foot">
+      <span class="sol-gantt__count"><span class="sol-gantt__label">Assigned</span> <span data-sol-gantt-count>0 / 5</span></span>
+      <button type="button" class="sol-btn" data-sol-gantt-replay>Replay</button>
+    </div>
+  </div>
+
+  <!-- Planning: sequence controls. Hidden unless the Planning tab is active. -->
+  <div class="sol-plan" data-sol-plan hidden>
+    <div class="sol-plan__bar">
+      <div class="sol-plan__steps" role="group" aria-label="Planning steps">
+        <button type="button" class="sol-btn" data-sol-plan-step="0"><span class="sol-plan__n">1</span> Drawing</button>
+        <button type="button" class="sol-btn" data-sol-plan-step="1"><span class="sol-plan__n">2</span> Terrain</button>
+        <button type="button" class="sol-btn" data-sol-plan-step="2"><span class="sol-plan__n">3</span> Cut / fill</button>
+        <button type="button" class="sol-btn" data-sol-plan-step="3"><span class="sol-plan__n">4</span> Simulate</button>
+      </div>
+      <!-- the label that shows is the current state; its text says what the button does -->
+      <button type="button" class="sol-btn sol-plan__play" data-sol-plan-play aria-pressed="true">
+        <span data-when="playing"><svg class="sol-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2h3v12H4zM9 2h3v12H9z" fill="currentColor"/></svg> Pause</span>
+        <span data-when="paused" hidden><svg class="sol-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2l9 6-9 6z" fill="currentColor"/></svg> Play</span>
+      </button>
+      <input class="sol-plan__seek" type="range" min="0" max="1000" step="1" value="0" data-sol-plan-seek aria-label="Seek the planning sequence">
+    </div>
+    <div class="sol-plan__info">
+      <p class="sol-plan__readout">
+        <span data-sol-plan-readout="0">Existing ground, 2D drawing</span>
+        <span data-sol-plan-readout="1" hidden>Same drawing, now in 3D</span>
+        <span data-sol-plan-readout="2" hidden>Red removes, blue adds</span>
+        <span data-sol-plan-readout="3" hidden>Day <span data-sol-plan-day>0</span> of <span data-sol-plan-days>0</span> · moved <span data-sol-plan-moved>0</span> of <span data-sol-plan-total>0</span> on site</span>
+      </p>
+      <!-- static legend, the script shows it from step 2 -->
+      <div class="sol-plan__legend" data-sol-plan-legend hidden>
+        <span class="sol-plan__key"><i class="sol-plan__swatch sol-plan__swatch--cut"></i> Above target grade: remove</span>
+        <span class="sol-plan__key"><i class="sol-plan__swatch sol-plan__swatch--fill"></i> Below target grade: add</span>
+      </div>
+    </div>
+  </div>
+
+</div>
