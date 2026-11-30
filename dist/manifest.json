@@ -5,7 +5,7 @@
     "static": [],
     "dynamic": [
       {
-        "file": "chunks/mount-Y3K2I76E.js",
+        "file": "chunks/mount-JKMQRCT6.js",
         "bytes": 4827
       },
       {
@@ -21,20 +21,20 @@
         "bytes": 7429
       },
       {
-        "file": "chunks/film-OQATLRKH.js",
-        "bytes": 330170
+        "file": "chunks/film-BMNLQW5Q.js",
+        "bytes": 331837
       },
       {
         "file": "chunks/chunk-76JC7EWI.js",
         "bytes": 3228
       },
       {
-        "file": "chunks/chunk-LM5OH3CR.js",
-        "bytes": 22684
+        "file": "chunks/chunk-L5JUQB5S.js",
+        "bytes": 22697
       },
       {
-        "file": "chunks/chunk-SKKE744E.js",
-        "bytes": 616
+        "file": "chunks/chunk-BUZE45HZ.js",
+        "bytes": 644
       },
       {
         "file": "chunks/chunk-XLAB3GI6.js",
@@ -93,7 +93,7 @@
         "bytes": 32158
       },
       {
-        "file": "chunks/solutions-XFR43SHZ.js",
+        "file": "chunks/solutions-IKWLZX3T.js",
         "bytes": 199479
       }
     ]
@@ -113,7 +113,7 @@
     ],
     "dynamic": [
       {
-        "file": "chunks/mission3d-JUOMNGA6.js",
+        "file": "chunks/mission3d-M4AT4CFZ.js",
         "bytes": 24973
       },
       {
@@ -133,8 +133,8 @@
         "bytes": 2090
       },
       {
-        "file": "chunks/chunk-SKKE744E.js",
-        "bytes": 616
+        "file": "chunks/chunk-BUZE45HZ.js",
+        "bytes": 644
       },
       {
         "file": "chunks/meshopt_decoder.module-W4SD2QBE.js",
@@ -145,12 +145,12 @@
         "bytes": 44839
       },
       {
-        "file": "chunks/footer3d-3YPXT7HA.js",
+        "file": "chunks/footer3d-SPFRN2GN.js",
         "bytes": 136
       },
       {
-        "file": "chunks/chunk-LM5OH3CR.js",
-        "bytes": 22684
+        "file": "chunks/chunk-L5JUQB5S.js",
+        "bytes": 22697
       },
       {
         "file": "chunks/foot-tex-PXDMWWA5.js",
