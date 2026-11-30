@@ -9,7 +9,16 @@
     : { three: '/node_modules/three/build/three.module.js', 'three/addons/': '/node_modules/three/examples/jsm/' };
   document.head.appendChild(Object.assign(document.createElement('script'), { type: 'importmap', textContent: JSON.stringify({ imports: map }) }));
 </script>
+<!-- The real page UI (webflow/solutions-ui.{html,css,js}) is injected below like test/sol-ui.html does. GSAP is not committed:
+     it loads from /node_modules/gsap (scratch symlink) or ?cdn, and the UI is skipped when GSAP is missing or ?noui is set. -->
+<link rel="stylesheet" href="/webflow/solutions-ui.css">
 <style>
+/* Fountwind tokens for the UI (test page only, plausible values) */
+:root{
+  --_spacing---1:.0625rem;--_spacing---2:.125rem;--_spacing---4:.25rem;--_spacing---8:.5rem;--_spacing---12:.75rem;--_spacing---16:1rem;
+  --_spacing---20:1.25rem;--_spacing---24:1.5rem;--_spacing---32:2rem;--_spacing---40:2.5rem;--_spacing---48:3rem;--_spacing---64:4rem;
+  --_color---black:#000;--_color---text:#f4efe6;--_color---white:#fff;--_color---surface:#0b0a09;--_color---neutral--900:#161412;--_color---brand--300:#e8743b;--_color---ring:#e8743b;
+}
 html,body{margin:0;background:#000;color:#fff;font:16px/1.4 system-ui,sans-serif}
 .pre,.post{height:120vh;background:#000}
 .sol{position:relative;overflow:hidden;padding:96px 0}
@@ -41,16 +50,19 @@ html.lay-phone .stage{order:1;position:relative;inset:auto;width:calc(100% + 32p
 html.lay-phone .spacer{display:none}
 html.lay-phone .tabs{order:2;flex-direction:column;gap:8px}
 html.lay-phone .tabs button{padding:16px;backdrop-filter:blur(16px) saturate(1.2);-webkit-backdrop-filter:blur(16px) saturate(1.2)}
+/* Orchestration: the Gantt covers the left of the stage on desktop, so the machines frame into the rest (a share of the width) */
+@media (min-width:992px){.sol[data-mode="orchestration"]{--sol-safe-left:.32}}
 /* small hosts: the heading takes half the stage, so the subject sits lower (per breakpoint safe insets) */
 @media (max-height:520px){html.lay-stage .sol{--sol-safe-top:.5;--sol-safe-bottom:.3}}
 @media (max-width:991px){html.lay-stage .container{padding:32px 20px 20px}html.lay-stage .container h2{font-size:28px}html.lay-stage .tabs{flex-direction:row;gap:8px}html.lay-stage .tabs button{padding:12px;font-size:12px}}
 </style>
 <script>{ const l = new URLSearchParams(location.search).get('layout'); if (l === 'stage' || l === 'tablet' || l === 'phone') document.documentElement.classList.add('lay-' + l); const h = new URLSearchParams(location.search).get('h'); if (h) document.documentElement.style.setProperty('--stage-h', h + 'px'); }</script></head><body>
 <div class="pre"></div>
-<section class="sol" id="solutions" data-three="solutions" data-sol-hint-zone="Click the ground to mark a dig" data-sol-hint-point="Keep clicking to outline it" data-sol-hint-close="Click the first point to start digging" data-sol-hint-cancel="Esc to cancel" data-sol-label-zone="Zone" data-sol-tag-dig="Excavator 01" data-sol-tag-haul="Dozer 02" data-sol-tag-grade="Roller 03">
+<section class="sol" id="solutions" data-three="solutions" data-sol-hint-zone="Click the ground to mark a dig" data-sol-hint-point="Keep clicking to outline it" data-sol-hint-close="Click the first point to start digging" data-sol-hint-cancel="Esc to cancel" data-sol-label-zone="Zone" data-sol-tag-dig="Excavator 01" data-sol-tag-haul="Dozer 02" data-sol-tag-grade="Roller 03" data-sol-tag-truck1="Truck 01" data-sol-tag-truck2="Truck 02">
   <div class="stage" id="solutions-stage" data-three-mount="solutions" aria-hidden="true"></div>
   <div class="container">
     <h2>Advancing construction with human-in-the-loop autonomy through Planning, Orchestration, and Operation</h2>
+    <div data-ui-slot></div>
     <div class="spacer" data-solutions-spacer></div>
     <div class="tabs" data-tabs="solutions">
       <button data-tab="planning" aria-selected="false">PLANNING<br>Mission Planner</button>
@@ -62,13 +74,28 @@ html.lay-phone .tabs button{padding:16px;backdrop-filter:blur(16px) saturate(1.2
 <div class="post"></div>
 <script>
   // stand-in for the Webflow page script: select a tab, dispatch tf:solutions (also once on load)
+  const sectionEl = document.getElementById('solutions');
   const tabs = document.querySelectorAll('[data-tabs="solutions"] [data-tab]');
   const select = mode => {
     tabs.forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === mode)));
+    sectionEl.dataset.mode = mode;
     window.dispatchEvent(new CustomEvent('tf:solutions', { detail: { mode } }));
   };
   tabs.forEach(b => b.addEventListener('click', () => select(b.dataset.tab)));
+  // the UI: markup, script, then GSAP (optional). initSolutionsUI needs the markup in the DOM before it runs.
+  const qs = new URLSearchParams(location.search);
+  const loadScript = src => new Promise((res, rej) => { const el = document.createElement('script'); el.src = src; el.onload = res; el.onerror = () => rej(new Error('load ' + src)); document.head.appendChild(el); });
+  const ui = qs.has('noui') ? Promise.resolve() : Promise.all([
+    fetch('/webflow/solutions-ui.html').then(r => r.text()),
+    loadScript('/webflow/solutions-ui.js'),
+    loadScript(qs.has('cdn') ? 'https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js' : '/node_modules/gsap/dist/gsap.min.js')
+  ]).then(([html]) => {
+    const slot = document.querySelector('[data-ui-slot]');
+    slot.insertAdjacentHTML('afterend', html); slot.remove();
+    window.__ui = window.initSolutionsUI(sectionEl, window.gsap);
+  }).catch(e => { console.warn('solutions UI skipped: ' + e.message); });
   select('execution');
+  ui.then(() => { window.__uiReady = true; });
 </script>
 <script type="module" src="../home3d.js"></script>
 </body></html>

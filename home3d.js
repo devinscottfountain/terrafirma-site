@@ -11,6 +11,7 @@
 //   data-sol-safe-top / data-sol-safe-bottom    on the section or mount: fractions of its height kept clear of the subject
 //                                               (heading on top, tabs at the bottom). Defaults .2 and .3. CSS custom
 //                                               properties --sol-safe-top / --sol-safe-bottom on the section win (per breakpoint).
+//   --sol-safe-left                             on the section: the share of the width the Orchestration panel (Gantt) covers on the left, default 0
 //   data-sol-*                                  every word drawn in the canvas (hint, tags, HUD labels), see README
 // The canvas only listens to tf:solutions; it never owns the tabs. Mode changes only on a tab click (no scroll scrubbing).
 // Phones (coarse pointer or a viewport under 768 px): same scene, lighter, the dig plays itself, nothing is captured.
@@ -58,7 +59,7 @@ const afterLoad = fn => (document.readyState === 'complete' ? fn() : addEventLis
 
 // phones: no pointer handling at all (the page scroll must never be captured), the dig runs on autopilot
 const phone = matchMedia('(pointer: coarse)').matches || innerWidth < 768;
-const SAFE_DEF = { top: 0.2, bottom: 0.3 };
+const SAFE_DEF = { top: 0.2, bottom: 0.3, left: 0 };
 // Safe insets: CSS custom property --sol-safe-top / --sol-safe-bottom on the section (can change per breakpoint), else the
 // data-sol-safe-top / data-sol-safe-bottom attribute, else the default. Read again on every resize.
 function safeInsets() {
@@ -80,7 +81,7 @@ function safeInsets() {
     }
     if (top < Infinity) bottom = Math.max(bottom, (mr.bottom - top + 8) / mr.height);
   }
-  return { top: read('top'), bottom };
+  return { top: read('top'), bottom, left: read('left') };
 }
 
 if (!bail) {
@@ -105,17 +106,17 @@ if (!bail) {
     const m = MODES[e?.detail?.mode];
     if (m == null) return;
     wantMode = m;
-    if (sol && ready) sol.setMode(m, !visible);
+    if (sol && ready) { frame(); sol.setMode(m, !visible); requestAnimationFrame(frame); }   // a tab can change the insets through CSS (--sol-safe-left): read them now and once the page has laid out
   };
   window.addEventListener('tf:solutions', onMode);
   cleanups.push(() => window.removeEventListener('tf:solutions', onMode));
 
   // ---------------------------------------------------------------- frame: safe insets (read again on every layout change)
-  let lastT = -1, lastB = -1;   // only refit when an inset really moved (the cards resize every frame while a tab opens)
+  let lastT = -1, lastB = -1, lastL = -1;   // only refit when an inset really moved (the cards resize every frame while a tab opens)
   function frame() {
     if (!sol) return;
-    const s = safeInsets(); if (Math.abs(s.top - lastT) < 0.002 && Math.abs(s.bottom - lastB) < 0.002) return;
-    lastT = s.top; lastB = s.bottom; sol.setSafe(s);
+    const s = safeInsets(); if (Math.abs(s.top - lastT) < 0.002 && Math.abs(s.bottom - lastB) < 0.002 && Math.abs(s.left - lastL) < 0.002) return;
+    lastT = s.top; lastB = s.bottom; lastL = s.left; sol.setSafe(s);
   }
 
   // ---------------------------------------------------------------- tick (gsap.ticker when present, else the scene's own rAF)

@@ -18,6 +18,7 @@ import { createDig } from './sol-game.js';
 import { createHaul } from './sol-haul.js';
 import { createCrew } from './sol-crew.js';
 import { createHud } from './sol-hud.js';
+import { createAssign } from './sol-assign.js';
 import { buildShroud } from './sol-shroud.js';
 import { GOV_OFF, GOV_LOG, DPR_MAX } from '../env.js';   // diagnostic switches (env.js): ?gov=0|log, ?dpr=N
 
@@ -353,8 +354,8 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     1: { pitch: 33 * DEG, fov: 40, fogD: 170, siteR: 1e4, siteW: 1, minS: 3.6, sizeK: 0.3, near: 2.2, moteA: 1, skyA: 1, moteW: 44, maxPx: 6 },
     2: { pitch: 39 * DEG, fov: 30, fogD: 290, siteR: 1e4, siteW: 1, minS: 4.2, sizeK: 0.42, near: 0, moteA: 0.55, skyA: 0.85, moteW: 120, maxPx: 3.6 },
   };
-  const SAFE = { top: 0.2, bottom: 0.3, ...(safe || {}) };
-  const TUNE = { execYaw: 1.5, execK: 1.0, digYaw: 0.95, digAhead: 6.6, digK: 1.5,
+  const SAFE = { top: 0.2, bottom: 0.3, left: 0, ...(safe || {}) };   // left: the share of the width the Orchestration panel covers (Gantt)
+  const TUNE = { execYaw: 1.5, execK: 1.0, asgYaw: 0.75, digYaw: 0.95, digAhead: 6.6, digK: 1.5,
     // phones (PH): own shots for a ~390 x 400 box. dig: tighter lens and air, the camera follows the bucket by `follow` (0 home, 1 on the tip);
     // exec: a slow pan between the excavator + dozer and the dozer + roller (hold `hold` s at each end, `move` s between), `execK` air on both
     ph: { digFov: 34, digPitch: 31 * DEG, digK: 0.9, follow: 0.4, execFov: 26, execYaw: 0.95, execK: 1.0, armEnd: 0.45, brStart: 0.4, hold: 7, move: 5 } };
@@ -451,6 +452,43 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
       base[2] = mk([...excM, ...tipM, [SITE.tipPile.x, SITE.tipPile.z], ...line(0, T.armEnd)]);   // the excavator, a truck tipping, the dozer on the pile
       base2B = mk([...line(T.brStart, 1), ...ZONES[2]]);
     }
+    refitAssign();
+  }
+
+  // Orchestration's shot (sol-assign.js): the work envelope of the five machines fitted into the band the Gantt panel leaves free (SAFE.left of the
+  // width is covered), between the heading and the tab cards. Like fit(), plus a sideways slide of the target (along the camera's right) that centres
+  // the points' x range in that band. Phones: two framed shots (cut end, fill end) that the pan blends, no panel.
+  let asgKeys = null;
+  function fitShot(c, pts, left) {
+    const yT = 1 - 2 * SAFE.top, yB = 2 * SAFE.bottom - 1, xL = -1 + 2 * left + 0.03, xR = 0.92; c.sy = (yT + yB) / 2;
+    for (let it = 0; it < 12; it++) {
+      aim(fitCam, c); let k = 0.2, x0 = 1e9, x1 = -1e9;
+      for (const p of pts) {
+        fv.copy(p).project(fitCam); if (fv.z > 1) { k = Math.max(k, 2); continue; }
+        x0 = Math.min(x0, fv.x); x1 = Math.max(x1, fv.x);
+        k = Math.max(k, fv.y > c.sy ? (fv.y - c.sy) / (yT - c.sy) : (c.sy - fv.y) / (c.sy - yB));
+      }
+      k = Math.max(k, (x1 - x0) / (xR - xL));
+      c.dist *= Math.pow(k, 0.85);
+      const hw = Math.tan(c.fov * DEG / 2) * (cw / ch) * c.dist, dx = (xL + xR) / 2 - (x0 + x1) / 2;
+      c.tx -= Math.cos(c.yaw) * dx * hw * 0.8; c.tz += Math.sin(c.yaw) * dx * hw * 0.8;
+    }
+    return c;
+  }
+  function refitAssign() {
+    if (!asgKeys) asgKeys = { all: assign.envelope(THREE.Vector3, 'all'), cut: assign.envelope(THREE.Vector3, 'cut'), fill: assign.envelope(THREE.Vector3, 'fill') };
+    const asp = cw / ch, mean = K => { let x = 0, z = 0; for (const v of K) { x += v.x; z += v.z; } return { x: x / K.length, z: z / K.length }; };
+    if (PH) {
+      const T = TUNE.ph, mk = K => { const m = mean(K); return recentre(fitShot(Object.assign(pose(), SHOT[2], { tx: m.x, ty: 0, tz: m.z, yaw: TUNE.asgYaw, dist: 80, fov: T.execFov }), K, 0), K); };
+      base[2] = mk(asgKeys.cut); base2B = mk(asgKeys.fill);
+      return;
+    }
+    let best = null;
+    for (const yaw of asp < 0.95 ? [TUNE.asgYaw - 1.4, TUNE.asgYaw] : [TUNE.asgYaw]) {
+      const m = mean(asgKeys.all), c = fitShot(Object.assign(pose(), SHOT[2], { tx: m.x, ty: 0, tz: m.z, yaw, dist: 150 }), asgKeys.all, asp < 0.95 ? 0 : SAFE.left);
+      if (!best || c.dist < best.dist * 0.97) best = c;
+    }
+    base[2] = best;
   }
 
   // live target pose for a mode (the dig shot breathes, drifts with the swing, and follows the machine when it drives)
@@ -604,6 +642,9 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
   }
   let tagAcc = 1;
   const project = (x, y, z, out) => { v3.set(x, y, z).project(camera); out[0] = (v3.x + 1) / 2 * cw; out[1] = (1 - v3.y) / 2 * ch; return v3.z < 1; };
+  // ------------------------------------------------------------------ Orchestration (sol-assign.js): five machines, the page's assignments and run, tags and the page's chip target
+  const assign = createAssign({ THREE, scene, RES, PRU, TU, field, pal, low: LOW, phone: PH, host, canvas, view: { get w() { return cw; }, get h() { return ch; } }, project, interactive, exc, loader, roller, trucks, haul, dig, setOp: plan.setOp, setBox });
+  assign.setNames([tagWords.dig, attr('tag-truck1') ?? 'Truck 01', attr('tag-truck2') ?? 'Truck 02', tagWords.haul, tagWords.grade]);
   // Planning's HUD state (sol-hud.js plan layer): sheet border + title, the target-grade label on a corner of the target pad, the cut and fill labels
   // on the biggest cut and fill (their volumes), all inside the safe band. No allocation: strings change only when a volume does.
   const PLH = hudState.plan, PLZ = hudState.zones, PADPT = rectPoly(SITE.pad)[0];
@@ -642,6 +683,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     const ek = fl && fl.re ? (k * k * k - 2 * k * k + k) * 1.2 + (3 - 2 * k) * k * k : easeIO(k);
     wG.lerpVectors(wFrom, wTo, ek);
     const wP = wG.x, wD = wG.y, wE = wG.z;
+    const wL = 0, asgHold = wE >= 0.5;   // wL: the retired fleet view's weight (paths, links, old tags); Orchestration is sol-assign.js, which holds the world while it is up
     // Planning: while it is up (the flight past its half way) the world holds still, so the ground is a pure function of the sequence time
     // (sol-plan.js). The sequence clock runs from that moment (setMode(0) reset it); leaving hands the world back where it stood.
     const frozen = mode === 0 && wP >= 0.5;
@@ -656,14 +698,14 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     // the intro waits for the section to be properly in view (half of the stage on screen), checked at 4 Hz while it waits
     if (dig.intro.on && dig.intro.ctl) { viewT -= dt; if (viewT <= 0) { viewT = 0.25; const r = host.getBoundingClientRect(), vh = innerHeight || 1; viewOK = Math.min(r.bottom, vh) - Math.max(r.top, 0) > 0.5 * Math.min(r.height, vh); } }
     dig.setArmed(mode === 1 && !fl, viewOK);
-    if (!frozen) { dig.update(dt, clockT); crew.update(dt, clockT); haul.update(dt, clockT); }
+    if (!frozen && !asgHold) { dig.update(dt, clockT); crew.update(dt, clockT); haul.update(dt, clockT); }
     field.upload(dt, renderer);
     parts.flush();
 
     // machines right in front of the lens fade out (the chase cam looks across the haul road); Planning swaps them for its own poses on the same
     // machines (past a flight's half way the plan owns their opacity, see plan.apply). All through the plan's cache: setOpacity walks every material.
-    if (wP < 0.5) {
-      const dE = camera.position.distanceTo(exc.root.position), liveL = clamp01(1 - (wP - 0.1) / 0.4);
+    if (wP < 0.5 && wE < 0.5) {
+      const dE = camera.position.distanceTo(exc.root.position), liveL = clamp01(1 - (wP - 0.1) / 0.4) * clamp01(1 - (wE - 0.1) / 0.4);
       plan.setOp(0, liveL);
       plan.setOp(1, lerp(1, clamp01((camera.position.distanceTo(loader.root.position) - dE * 0.9) / (dE * 0.35)), wD) * liveL);
       plan.setOp(2, lerp(1, clamp01((camera.position.distanceTo(roller.root.position) - dE * 0.9) / (dE * 0.35)), wD) * liveL);
@@ -699,12 +741,15 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
       }
     }
 
+    // Orchestration: poses, work lines, rings, tags (after the live shadow boxes above, so its own replace them)
+    assign.update(dt, clockT, wE, mode, !!fl, SAFE.top, SAFE.bottom, SAFE.left);
+
     // plan graphics: the sequence's own lines, stream and machines (sol-plan.js; it runs while any of the plan's weight is on, one more frame to hide)
     if (wP > 0.004 || planOn) { planOn = wP > 0.004; plan.apply(wP, clamp01((wP - 0.5) / 0.4)); }
-    const zv = clamp01((wE - 0.3) / 0.7) * 0.4;   // the pit and pad outlines: faint in Execution (Planning draws its own target outlines)
+    const zv = clamp01((wL - 0.3) / 0.7) * 0.4;   // the pit and pad outlines: faint in Execution (Planning draws its own target outlines)
     zCut.mat.uniforms.uOpacity.value = 0.95 * zv; zFill.mat.uniforms.uOpacity.value = 0.95 * zv;
     zCut.mesh.visible = zFill.mesh.visible = zv > 0.004;
-    foot.mesh.visible = wE > 0.004; foot.mat.uniforms.uOpacity.value = 0.7 * wE * 0.6;
+    foot.mesh.visible = wL > 0.004; foot.mat.uniforms.uOpacity.value = 0.7 * wL * 0.6;
     if (foot.mesh.visible) {
       const E = dig.body, sw = tel.swing * DEG, F = SITE.FOOT; let i = 0;
       i = rectFoot(foot, i, E.x, E.z, E.yaw, F.dig.hx, F.dig.hz); i = rectFoot(foot, i, E.x, E.z, E.yaw + sw, F.house.hx, F.house.hz);
@@ -719,7 +764,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
       foot.commit(i);
     }
     // exec graphics: live paths with a bright head where each machine is, data links pulsing between the machines
-    const ev = clamp01((wE - 0.3) / 0.7);
+    const ev = clamp01((wL - 0.3) / 0.7);
     PHS[0] = crew.L.t; PHS[1] = crew.R.t; { const E = dig.body, a = E.yaw + tel.swing * DEG, a0 = Math.atan2(-(pathEPts[0][1] - E.z), pathEPts[0][0] - E.x), a1 = Math.atan2(-(pathEPts[24][1] - E.z), pathEPts[24][0] - E.x); PHS[2] = clamp01(wrap(a - a0) / (wrap(a1 - a0) || 1)); }
     if (ev > 0.004) pathEBuild();
     for (let j = 0; j < 3; j++) {
@@ -740,7 +785,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
 
     // HUD state
     tagAcc += dt;
-    hudState.wDig = wD * (fl ? 0 : 1) + (fl ? Math.max(0, wTo.y * (k - 0.75) * 4) : 0); hudState.wPlan = clamp01((wP - 0.6) / 0.4); hudState.wExec = clamp01((wE - 0.6) / 0.4);
+    hudState.wDig = wD * (fl ? 0 : 1) + (fl ? Math.max(0, wTo.y * (k - 0.75) * 4) : 0); hudState.wPlan = clamp01((wP - 0.6) / 0.4); hudState.wExec = clamp01((wL - 0.6) / 0.4);
     hudState.safeTop = SAFE.top; hudState.safeBottom = SAFE.bottom; hudState.t = clockT;
     hudState.tip = project(tip.x, tip.y, tip.z, tipXY) ? tipXY : null;
     { // hover reticle on the ground under the pointer: a ring the size of a ~2.2 m patch (14 to 34 px); dimmer out of reach (a corner there is pulled in), a bar over a truck
@@ -821,6 +866,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     PRU.value = alloc ? v.x / cw : renderer.getPixelRatio();
     post.setSize(v.x, v.y);
     hud.resize(alloc ? cw : 1, alloc ? ch : 1, window.devicePixelRatio || 1);
+    assign.resizeHud(alloc ? cw : 1, alloc ? ch : 1, window.devicePixelRatio || 1);
   }
   function edges() { post.P.edge.set(0.07, Math.max(0.08, SAFE.top * 0.8), Math.max(0.08, SAFE.bottom * 0.45), 0); }
   function resize() {
@@ -892,15 +938,18 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     await P.step();
     await P.run(age(225, 1125));
     field.flushAll();   // the pre-aged ground goes up whole
+    if (!dead) window.tfSolutions = pageApi;   // the page's chip target (docs/solutions-tabs-v2.md): created when the scene is ready, removed on dispose
   })();
 
+  const pageApi = { screenOf: key => assign.screenOf(key) };
   return {
     ready,
     // Safe insets (fractions of the host height) kept clear of the subject: top for the heading, bottom for the tabs.
     setSafe(o = {}) {
-      const t = +o.top, b = +o.bottom;
+      const t = +o.top, b = +o.bottom, l = +o.left;
       if (Number.isFinite(t)) SAFE.top = Math.min(0.45, Math.max(0, t));
       if (Number.isFinite(b)) SAFE.bottom = Math.min(0.6, Math.max(0, b));
+      if (Number.isFinite(l)) SAFE.left = Math.min(0.6, Math.max(0, l));
       edges(); refit();
     },
     // kept for the old page contract; the framing now comes from setSafe
@@ -910,6 +959,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     setMode(i, instant = false) {
       i = Math.max(0, Math.min(2, i | 0));
       if (i === mode && !instant && !fl) return;
+      if (i === 2 && mode !== 2) assign.enter();   // entering Orchestration: everyone idle, nothing drawn
       if (i === 0 && mode !== 0) plan.enter();   // entering Planning: the sequence starts over (its camera is a function of t, so the flight aims at the first shot)
       if (instant) { mode = i; fl = null; modeVec(i, wFrom); wTo.copy(wFrom); Object.assign(cam, target(i, 0)); return; }
       const re = !!fl;
@@ -984,7 +1034,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     },
     // QA: camera pose (position + forward), the dig, the crew and the field
     camState() { camera.getWorldDirection(v4); return { p: camera.position.toArray(), d: v4.toArray(), fov: camera.fov }; },
-    qa: { plan, dig, crew, haul, trucks, field, SAFE, base, gov, hudState, hud, renderer, project, SHOT, TUNE, U, ZONES, exc, loader, roller, camera, refit() { refit(); }, govTick(dt) { gov.real = true; clockT += dt; governor(dt); },
+    qa: { assign, plan, dig, crew, haul, trucks, field, SAFE, base, gov, hudState, hud, renderer, project, SHOT, TUNE, U, ZONES, exc, loader, roller, camera, refit() { refit(); }, govTick(dt) { gov.real = true; clockT += dt; governor(dt); },
       get shroud() { return shroud; }, loadShroud: () => { shroudQ = true; return loadShroud(); }, camHold(o) { camOv = o || null; },
       setLevel(l) { gov.level = l; applyLevel(); },
       // dots the vertex shader works on in this view: submitted, inside the (margin 1.75) cull box. CPU estimate with the existing height only
@@ -997,7 +1047,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
       dig.dispose(); hud.dispose(); post.dispose(); field.dispose();
       scene.traverse(o => { if (o.geometry) o.geometry.dispose(); });
       mote.material.dispose(); parts.pts.material.dispose();
-      plan.dispose();
+      plan.dispose(); assign.dispose(); if (window.tfSolutions === pageApi) delete window.tfSolutions;
       for (const s of [zCut, zFill, foot, pathL, pathR, pathE, links, zDraw, zJob]) s.mat.dispose();
       fillMat.dispose();
       dotMat.dispose(); sky.geometry.dispose(); sky.material.dispose();
