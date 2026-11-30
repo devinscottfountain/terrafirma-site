@@ -1,0 +1,76 @@
+# Solutions tabs v2 (client change, Nov 30)
+
+Approved by the client from the flat prototype. This file is the contract between the 3D scene (`solutions/`, `home3d.js`) and the page (Webflow DOM plus the inline Home script). Both sides build to it.
+
+## What changes
+Tab order is Planning, Orchestration, Execution. Execution is open on load.
+
+| Tab (`data-tab`) | Card title | Before | Now |
+|---|---|---|---|
+| `planning` | Mission Planner | top-down blueprint | a self-playing sequence: 2D site drawing, 3D terrain, cut and fill overlay, simulation |
+| `orchestration` | Mission Control | the dig game | a schedule (Gantt, in the DOM) whose tasks get assigned to machines; each machine's work appears on site |
+| `execution` | Accelerated Operations | three vehicles | the dig game, unchanged |
+
+One site, one camera. A tab change is still a camera flight (about 1.4 s). Everything is in the style of the current build: dot terrain, line-art machines (`sol-machines.js`, `sol-haul.js`), the existing HUD type and colours. Reuse the machines we have. No new vehicle models.
+
+## Rules that still hold
+- Webflow owns all 2D: every word, the Gantt, the Planning controls. The canvas reads words from `data-sol-*` attributes on the section. No copy hardcoded in JS (defaults are allowed as fallbacks, as today).
+- No shader program compiles after warm-up (`warm()` must cover every new material). No per-frame allocations. Never capture the wheel or a vertical touch pan.
+- Phones: same content, lighter, no interaction needed. Reduced motion: posters, as today.
+- Never an em dash, in code comments or copy. Code explanations as short inline comments.
+- CSS sizes from Fountwind tokens (`--_spacing---N` is N px in rem; 4px / 8px grid only). Colours from tokens: `--_color---black`, `--_color---text`, `--_color---white`, `--_color---surface`, `--_color---neutral--900`, `--_color---brand--300`, `--_color---ring`.
+
+## Planning sequence (scene owns the clock)
+Loop of 21.5 s, then a 1.5 s hold on the end frame, then restart. Runs only while the Planning tab is active and the section is in view. The state of everything (camera, terrain, machines, material) is a pure function of the sequence time `t`, so scrubbing and jumps need no history.
+
+| Step | Index | Time | What the visitor sees |
+|---|---|---|---|
+| Drawing | 0 | 0 to 2.5 s | A flat 2D site drawing seen from straight above: existing-ground contour lines draw on FAST (the client asked for this step at double speed), site boundary, a sheet border. No colour. |
+| Terrain | 1 | 2.5 to 7.5 s | The same drawing tilts into 3D while the ground rises and sinks out of it. The contour lines stay attached to the surface the whole time. |
+| Cut / fill | 2 | 7.5 to 12.5 s | The target grade appears. Red where the ground is above target (remove), blue where it is below (add). Deeper colour means more to move. Zone labels. |
+| Simulate | 3 | 12.5 to 21.5 s | Several of our machines carry out the plan. Material visibly moves from red areas into blue areas. Red lowers and blue rises until both reach target grade and the colour is gone. NOTHING leaves the site: no truck drives off, no arc points off the site. |
+
+The client's stated concern with the old version: it looked like all the material went off site. The simulate step must read as high ground filling low ground.
+
+The visitor's dig (Execution) persists: where they dug is already lower in steps 1 to 3 and outlined.
+
+### Events
+Scene to page, on `window`, at most 10 per second plus once on every step change:
+`tf:solutions-plan` with `detail = { t, dur, step, stepT, playing, moved, total, day, days }` (`stepT` 0 to 1 inside the step; `moved` and `total` are volumes in the scene's unit, rounded; `day` of `days` is cosmetic progress through step 3).
+
+Page to scene, on `window`:
+`tf:solutions-plan-set` with `detail = { t?, step?, playing? }` (`step` jumps to that step's start and plays).
+
+### DOM (Webflow), all inside the Solutions section
+- `[data-sol-plan]`: wrapper for the Planning controls. The page script shows it only while Planning is active.
+- `[data-sol-plan-step="0|1|2|3"]`: four buttons; the script sets `aria-current="step"` on the current one.
+- `[data-sol-plan-play]`: button, `aria-pressed` true while playing. Holds two labels `[data-when="playing"]` and `[data-when="paused"]`.
+- `[data-sol-plan-seek]`: `input[type=range]` 0 to 1000. Dragging pauses.
+- `[data-sol-plan-readout="0|1|2|3"]`: one line of copy per step; the script shows the current one. Inside step 3's: `[data-sol-plan-moved]`, `[data-sol-plan-total]`, `[data-sol-plan-day]`, `[data-sol-plan-days]` get live numbers.
+- `[data-sol-plan-legend]`: static legend (red: above target, remove; blue: below target, add). Shown from step 2.
+- Canvas words (attributes on the section, with defaults): `data-sol-plan-sheet` (Site grading plan), `data-sol-plan-sheet-sub` (Existing contours), `data-sol-plan-target` (Target grade), `data-sol-label-cut` / `data-sol-label-fill` (exist already).
+
+## Orchestration (page owns the clock)
+The Gantt is DOM, so the page script (GSAP) runs the sequence and tells the scene what to show. Loop: schedule draws in (about 3 s), tasks are assigned one at a time (about 1.6 s each), then the schedule runs (about 7 s), short hold, restart.
+
+### DOM (Webflow)
+- `[data-sol-gantt]`: wrapper, shown only while Orchestration is active.
+- `[data-sol-gantt-shifts="9"]`: header; the script builds nothing here, the ticks are Webflow elements.
+- `[data-sol-task]`: one row per task. Attributes: `data-sol-task` = the machine key it goes to (`dig`, `truck1`, `truck2`, `dozer`, `roller`), `data-start` and `data-end` (shift numbers, 1 based, inclusive). Children: `[data-sol-task-name]` (text, client-editable), `[data-sol-task-bar]` (the bar; the script positions and fills it), `[data-sol-task-chip]` with two labels `[data-when="unassigned"]` and `[data-when="assigned"]` (the machine name, client-editable).
+- `[data-sol-gantt-count]`: the script writes "n / N".
+- `[data-sol-gantt-replay]`: button.
+- The task colour is whatever `color` the row's bar computes to (set per row in Webflow). The script reads it and passes it to the scene.
+
+### Events, page to scene, on `window`
+- `tf:solutions-assign` with `detail = { key, label, color }`: the machine `key` receives the task. The scene pings the machine, sets its tag to its name plus `label`, and draws that task's work on the site in `color` (dig: its cut zone outline; trucks: the haul path from the cut to the fill; dozer: its push path; roller: its lanes).
+- `tf:solutions-assign` with `detail = { reset: true }`: back to all idle, nothing drawn.
+- `tf:solutions-run` with `detail = { p }` (0 to 1): schedule progress. Machines work their assignment; at `p` 0 they stand ready.
+- `tf:solutions-focus` with `detail = { key }` or `{ key: null }`: highlight one machine and its work (hover on a row), dim the rest.
+
+### Scene to page
+`window.tfSolutions.screenOf(key)` returns `{ x, y, visible }` in viewport CSS pixels for the machine's tag anchor (cheap, no allocation: it returns one reused object). The page uses it for the chip that flies from a row to its machine. `window.tfSolutions` exists once the scene is ready; the page must cope with it missing (then the chip just fades).
+
+Scene to page event `tf:solutions-pick` with `detail = { key }` when a visitor clicks a machine in the Orchestration view (desktop only), so the page can focus that row.
+
+## Mode numbers
+Scene mode indices stay 0 plan, 1 dig, 2 fleet. `home3d.js` maps `planning: 0, orchestration: 2, execution: 1` and defaults to `execution`.
