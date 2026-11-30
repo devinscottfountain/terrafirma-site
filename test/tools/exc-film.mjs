@@ -14,7 +14,7 @@ async function open() {
   const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } }); await serve(ctx, { det: true });
   const p = await ctx.newPage(); p.on('pageerror', e => console.log('pageerror', String(e).slice(0, 300)));
   await p.addInitScript(() => { const r = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = f => (f.name === 'loop' ? 0 : r(f)); });
-  await p.goto(`${ORIGIN}/test/home.html?qa&demo=0&solseed=7`, { waitUntil: 'load' });
+  await p.goto(`${ORIGIN}/test/home.html?qa&demo=0&solseed=7`, { waitUntil: 'load', timeout: 240000 });
   await p.waitForFunction(() => window.TFSolutions?.sol && window.TFSolutions.warmed !== false, null, { timeout: 180000 });
   await p.evaluate(() => document.querySelector('.sol').scrollIntoView());
   await p.click('button[data-tab="orchestration"]').catch(() => {});
@@ -44,7 +44,7 @@ const dumpAfter = i => { for (let j = i; j < T.length; j++) if (T[j][1] === 'dum
 const cyc = []; let lastDump = -1;   // [first drag start after a dump, the first one after the next dump]
 for (let k = 0; k < drs.length; k++) { const dpi = dumpAfter(drs[k]); if (dpi < 0) break; if (dpi === lastDump) continue; lastDump = dpi; const n = drs.findIndex(x => x > dpi); if (n < 0) break; cyc.push([drs[k], drs[n]]); }
 console.log('record', T.length, 'frames, drag starts', drs.length, 'cycles', JSON.stringify(cyc));
-const skip = mode === 'zone' ? 1 : 1, [a, e] = cyc[skip] || cyc[0];
+const [a, e] = mode === 'zone' ? (cyc.find(c => c[0] >= 20 * 30 + 30) || cyc[1]) : (cyc[1] || cyc[0]);   // zone: first cycle that starts after the zone was drawn
 // phase points (frame indices)
 const dragEnd = (() => { let j = a; for (let i = a; i < e; i++) if (T[i][1] === 'drag') j = i; return j; })();   // last drag frame before the dump
 const swS = (() => { for (let i = dragEnd; i < e; i++) if (T[i][1] === 'swing') return i; return dragEnd + 5; })();
