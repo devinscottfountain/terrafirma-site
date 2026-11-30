@@ -68,7 +68,7 @@ function safeInsets() {
     if (!Number.isFinite(v)) v = parseFloat(root.getAttribute('data-sol-safe-' + n) ?? mount.getAttribute('data-sol-safe-' + n));
     return Number.isFinite(v) ? v : SAFE_DEF[n];
   };
-  let bottom = read('bottom');
+  let bottom = read('bottom'), cards = 0;
   // tab cards overlaid on the stage (desktop): where their top edge reaches higher than the CSS inset, it wins (+8 px air), so a
   // copy change in Webflow that makes the open card taller never hides the readout and the hint behind the cards
   const mr = mount.getBoundingClientRect();
@@ -78,9 +78,15 @@ function safeInsets() {
       const r = c.getBoundingClientRect();
       if (r.height && r.left < mr.right && r.right > mr.left && r.top < mr.bottom && r.top > mr.top + mr.height * 0.4) top = Math.min(top, r.top);
     }
-    if (top < Infinity) bottom = Math.max(bottom, (mr.bottom - top + 8) / mr.height);
+    if (top < Infinity) { cards = (mr.bottom - top + 8) / mr.height; bottom = Math.max(bottom, cards); }
   }
-  return { top: read('top'), bottom };
+  // Planning's own band: the first heading in the section (the stage layout overlays it on the stage) plus 24 px air is the top limit, the
+  // --sol-plan-reserve px (the Planning controls panel above the cards) the extra bottom limit. 0 when the heading sits above the stage (tablet, phone).
+  let heading = 0;
+  const hd = root.querySelector('h1, h2, h3');
+  if (hd && mr.height > 0) { const hb = hd.getBoundingClientRect().bottom; if (hb > mr.top + 1) heading = Math.min(0.6, (hb + 24 - mr.top) / mr.height); }
+  const reserve = mr.height > 0 ? Math.max(0, parseFloat(cs.getPropertyValue('--sol-plan-reserve')) || 0) / mr.height : 0;
+  return { top: read('top'), bottom, heading, reserve, cards };
 }
 
 if (!bail) {
@@ -111,11 +117,11 @@ if (!bail) {
   cleanups.push(() => window.removeEventListener('tf:solutions', onMode));
 
   // ---------------------------------------------------------------- frame: safe insets (read again on every layout change)
-  let lastT = -1, lastB = -1;   // only refit when an inset really moved (the cards resize every frame while a tab opens)
+  let lastT = -1, lastB = -1, lastH = -1, lastR = -1;   // only refit when an inset really moved (the cards resize every frame while a tab opens)
   function frame() {
     if (!sol) return;
-    const s = safeInsets(); if (Math.abs(s.top - lastT) < 0.002 && Math.abs(s.bottom - lastB) < 0.002) return;
-    lastT = s.top; lastB = s.bottom; sol.setSafe(s);
+    const s = safeInsets(); if (Math.abs(s.top - lastT) < 0.002 && Math.abs(s.bottom - lastB) < 0.002 && Math.abs(s.heading - lastH) < 0.002 && Math.abs(s.reserve - lastR) < 0.002) return;
+    lastT = s.top; lastB = s.bottom; lastH = s.heading; lastR = s.reserve; sol.setSafe(s);
   }
 
   // ---------------------------------------------------------------- tick (gsap.ticker when present, else the scene's own rAF)

@@ -62,6 +62,7 @@ export function planCam(st, A, B, o) {
   o.yaw = A.yaw + wrap(B.yaw + st.orbit - A.yaw) * k; o.pitch = lerp(A.pitch, B.pitch, k);
   o.dist = Math.exp(lerp(Math.log(A.dist), Math.log(B.dist), k)); o.fov = lerp(A.fov, B.fov, k); o.sy = lerp(A.sy, B.sy, k);
   const z = st.zoom; o.tx += (ZOOM.x - o.tx) * z; o.tz += (ZOOM.z - o.tz) * z; o.dist *= 1 - (1 - ZOOM.k) * z;   // Simulate: in toward the haul corridor
+  o.pitch -= (B.zp || 0) * z;   // overlay layouts: it also comes lower as it pushes in, so the push-in does not lift the far edge
   for (let i = 0; i < LOOKK.length; i++) { const n = LOOKK[i]; o[n] = B[n]; }
   return o;
 }
