@@ -283,3 +283,58 @@ export function createHud(host, words, pal, { phone = false, prMax = 2 } = {}) {
     dispose() { cv.remove(); },
   };
 }
+
+// ------------------------------------------------------------------ Orchestration tags (sol-assign.js): its own 2D canvas over the WebGL one
+// One tag per machine: a dot on the machine's cab, a leader up to a plate with "<name> . <label>" (colour of its task) or just the name (dim)
+// while idle. Labels never overlap each other or a machine and stay inside the safe band (and right of the Gantt panel). No allocation per
+// draw: the boxes are preallocated, alpha goes through globalAlpha (one style string per tag, made when it is assigned), widths are cached.
+export function createAssignHud(host, pal, { phone = false, prMax = 2 } = {}) {
+  const cv = document.createElement('canvas');
+  cv.setAttribute('aria-hidden', 'true');
+  cv.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;display:block;pointer-events:none';
+  host.appendChild(cv);
+  const g = cv.getContext('2d');
+  const sans = getComputedStyle(host).fontFamily || 'system-ui, sans-serif';
+  let W = 1, H = 1, pr = 1, blank = true, blank0 = true;
+  const NB = 12, bx = new Float32Array(NB * 4), widths = new Map(), order = [0, 1, 2, 3, 4], PLATE = 'rgba(11,15,20,0.62)';
+  const fsz = phone ? 12 : 11.5, FONT = '600 ' + fsz + 'px ' + sans;
+  function resize(w, h, dpr) {
+    const p = Math.min(prMax, dpr || 1); if (w === W && h === H && p === pr && !blank0) return;
+    blank0 = false; W = w; H = h; pr = p;
+    cv.width = Math.max(1, Math.round(w * pr)); cv.height = Math.max(1, Math.round(h * pr)); blank = false;
+  }
+  function clear() { if (blank) return; g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height); blank = true; }
+  function width(text) { let w = widths.get(text); if (w === undefined) { g.font = FONT; w = g.measureText(text).width; widths.set(text, w); } return w; }
+  function draw(S) {
+    if (S.w < 0.01) { clear(); return; }
+    blank = false; g.setTransform(pr, 0, 0, pr, 0, 0); g.clearRect(0, 0, W, H);
+    const tags = S.tags, n = tags.length, minY = S.safeTop * H + fsz + 6, maxY = (1 - S.safeBottom) * H - 8, minX = (S.safeLeft || 0) * W + 10;
+    let nb = 0;
+    for (let i = 0; i < n; i++) { const b = tags[i].box; bx[nb * 4] = b[0]; bx[nb * 4 + 1] = b[1]; bx[nb * 4 + 2] = b[2]; bx[nb * 4 + 3] = b[3]; nb++; }   // machines first: labels keep off them
+    // the focused tag is laid out first so it keeps its place, then the rest in order
+    let o0 = 0; for (let i = 0; i < n; i++) if (tags[i].hl) { order[0] = i; o0 = 1; break; }
+    for (let i = 0; i < n; i++) if (!(o0 && order[0] === i)) order[o0++] = i;
+    g.textBaseline = 'alphabetic'; g.textAlign = 'left';
+    for (let oi = 0; oi < n; oi++) {
+      const T = tags[order[oi]]; if (T.a < 0.01) continue;
+      const x = T.p[0], y = T.p[1], tw = width(T.text) + 20, th = fsz + 10, flip = x + 18 + tw > W - 12;
+      let lx = flip ? x - 18 : x + 18, ly = y - 34, dir = -1; if (ly - th < minY) { ly = y + 30; dir = 1; }
+      let bxl = flip ? lx - tw : lx; if (bxl < minX) { bxl = minX; lx = bxl; }
+      for (let step = 0; step < 40; step++) {
+        let hit = false;
+        for (let q = 0; q < nb && !hit; q++) hit = bxl < bx[q * 4 + 2] + 4 && bxl + tw > bx[q * 4] - 4 && ly - th + 4 < bx[q * 4 + 3] && ly + 4 > bx[q * 4 + 1];
+        if (!hit && ly <= maxY && ly - th >= minY - 4) break;
+        ly += dir * (th + 4) * 0.5; if (ly - th < minY) { ly = y + 30; dir = 1; } else if (ly > maxY + 24) { ly = y - 34; dir = -1; }
+      }
+      if (nb < NB) { bx[nb * 4] = bxl; bx[nb * 4 + 1] = ly - th + 4; bx[nb * 4 + 2] = bxl + tw; bx[nb * 4 + 3] = ly + 4; nb++; }
+      const k = S.w * T.a * (T.on ? 0.97 : 0.6) * T.dim, style = T.on ? T.css : pal.accent;
+      g.globalAlpha = k * 0.6; g.strokeStyle = style; g.lineWidth = 1; g.beginPath(); g.moveTo(x, y); g.lineTo(flip ? bxl + tw : bxl, ly - th / 2 + 2); g.stroke();
+      g.globalAlpha = k; g.fillStyle = style; g.beginPath(); g.arc(x, y, T.hl ? 3.5 : 2.75, 0, Math.PI * 2); g.fill();
+      g.globalAlpha = k * 0.95; g.fillStyle = PLATE; g.fillRect(bxl, ly - th + 4, tw, th);
+      g.globalAlpha = k * (T.hl ? 1 : 0.9); g.strokeStyle = style; g.lineWidth = T.hl ? 1.5 : 1; g.strokeRect(bxl + 0.5, ly - th + 4.5, tw - 1, th - 1);
+      g.globalAlpha = k; g.fillStyle = style; g.font = FONT; g.fillText(T.text, bxl + 10, ly - 1);
+    }
+    g.globalAlpha = 1;
+  }
+  return { canvas: cv, resize, draw, clear, dispose() { cv.remove(); } };
+}

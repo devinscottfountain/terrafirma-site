@@ -11,4 +11,8 @@ export async function serve(ctx, { det = false } = {}) {
     try { let b = fs.readFileSync(p); if (det && /three\.module\.js$/.test(p)) b = Buffer.from(b.toString().replaceAll('Math.random() * 0xffffffff | 0', '(globalThis.__uu = ((globalThis.__uu || 1) * 1664525 + 1013904223) >>> 0) | 0')); route.fulfill({ status: 200, body: b, headers: { 'content-type': TYPES[path.extname(p)] || 'application/octet-stream', 'access-control-allow-origin': '*' } }); }
     catch (_) { route.fulfill({ status: 404, body: '' }); }
   });
+  // registered last: playwright tries the latest route first
+  // test/home.html loads the page UI's GSAP from /node_modules/gsap (not committed): serve the scratch copy when there is one (GSAP_PATH or /tmp/gsapscratch)
+  const gs = [process.env.GSAP_PATH, '/tmp/gsapscratch/package/dist/gsap.min.js'].filter(Boolean).find(q => fs.existsSync(q));
+  if (gs) await ctx.route(ORIGIN + '/node_modules/gsap/dist/gsap.min.js', route => route.fulfill({ status: 200, body: fs.readFileSync(gs), headers: { 'content-type': 'text/javascript' } }));
 }

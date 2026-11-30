@@ -21,5 +21,9 @@ export async function serve(ctxOrPage, net = {}) {
     const body = fs.readFileSync(f); net[rel] = body.length;
     route.fulfill({ status: 200, contentType: MIME[path.extname(f)] || 'application/octet-stream', body, headers: { 'access-control-allow-origin': '*' } });
   });
+  // registered last: playwright tries the latest route first
+  // test/home.html loads the page UI's GSAP from /node_modules/gsap (not committed): serve the scratch copy when there is one (GSAP_PATH or /tmp/gsapscratch)
+  const gs = [process.env.GSAP_PATH, '/tmp/gsapscratch/package/dist/gsap.min.js'].filter(Boolean).find(p => fs.existsSync(p));
+  if (gs) await ctxOrPage.route(ORIGIN + '/node_modules/gsap/dist/gsap.min.js', route => route.fulfill({ status: 200, body: fs.readFileSync(gs), headers: { 'content-type': 'text/javascript' } }));
   return net;
 }
