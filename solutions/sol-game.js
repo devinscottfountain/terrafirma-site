@@ -50,15 +50,15 @@ const PIN_X = 0.95, PIN_Y = 2.11, BL = 5.7, SL = 2.9, TX = 1.38, TY = -1.25;
 // cut depth. With the teeth at cut depth in the pit (tip 0.4 m under the turret's root plane, model) the tip runs from r 10.5 to 6.7 m
 // (world, from the turret) with the boom at 15 to 12 degrees, so the machine parks 2.5 to 3 m further back than the old tucked stroke
 // (stick 14 to 29 degrees PAST vertical, r 7.0 to 5.2). A bite is any ground on the bearing between those radii.
-const T2A = -50 * Math.PI / 180, T2B = -91 * Math.PI / 180, TD = 2.8, LIFT = 1.1;   // stick angle (turret plane) at the start and end of the fill; stroke time s
+const T2A = -50 * Math.PI / 180, T2B = -91 * Math.PI / 180, TD = 5.0, LIFT = 1.1;   // stick angle (turret plane) at the start and end of the fill; stroke time s
 const RMIN = 5, RMAX = 11.2, RWORK = 8.8;   // reach band for a target from the turret, and how far from a target it parks, m
 const D2 = Math.PI / 180;
 // travel (CAT 336 class at this scale): top speed m/s, acceleration m/s2, turn rate on the spot rad/s and its acceleration
 const VMAX = 1.6, ACC = 0.7, YAWR = 0.42, YACC = 0.55;
 const TRACK = 1.79;                         // track centre offset from the machine axis, m
-// the swing servo: top speed (CAT 336: 8.75 rpm = 52.5 deg/s), acceleration (full speed in about 1.5 s; it brakes as hard as it accelerates).
+// the swing servo: top speed (CAT 336: 8.75 rpm = 52.5 deg/s), acceleration (full speed in about 2 s; it brakes as hard as it accelerates).
 // A loaded swing tops out at LOADED of it.
-const SV = { sw: [0.916, 0.61] }, LOADED = 0.85;
+const SV = { sw: [0.916, 0.46] }, LOADED = 0.85;
 // the arm is servoed in CYLINDER space like the real machine: each cylinder follows its target length at the speed the pumps give
 // it (CAT 336 pump flow over the bore and stroke, model m/s: [extend, retract]; boom extend = raise, stick extend = crowd in,
 // bucket extend = curl), reaching full speed in RAMP s, cushioned over the last CUSH of its stroke. Three or more functions at once
@@ -659,7 +659,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
       }
       case 'curl': {   // breakout: the bucket curls shut and the boom lifts out of the cut; the swing starts as soon as the teeth are clear and the bucket holds the load
         tg.sw = digSw; loadTarget();
-        if (tip.y - ground(tip.x, tip.z) > CLR + 0.1 && ARM.a3 < A3C + 0.3) endOp();
+        if (tip.y - ground(tip.x, tip.z) > 0.2 && ARM.a3 < A3C + 0.7) endOp();   // (the teeth are out of the cut and the bucket holds the load: the swing starts, the boom and the curl go on)
         break;
       }
       case 'hold':   // a full bucket and no truck in the bay: wait, up and ready
@@ -689,7 +689,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
       case 'dump': {   // open over the body as the swing comes to rest: the load leaves as it stops
         if (haul && haul.ready && !cast.on) { const top = Math.max(bayArc().top, bedI.floor + haul.heapTop(haul.ready)); tg.sw = drop.sw; hingeRel(drop.r - 0.35, hingeOver(top), A3D); }
         else tg.ph = ARM.a1 + ARM.a2 + A3D;
-        if ((load <= 0.001 && stepT > 0.35) || stepT > 4.5) go('back');
+        if ((load <= 0.001 && stepT > 0.7) || stepT > 4.5) go('back');
         break;
       }
       case 'back': {   // swing back to the next bite with the boom down, the stick out and the bucket turning to its digging angle, all at once
@@ -847,7 +847,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     exc.root.updateMatrixWorld(true); exc.tip.getWorldPosition(tip);
     const g = ground(tip.x, tip.z), cap = capNow();
     if (tip.y < g - 0.02 && load < cap && cur.ph < -0.6 && (step === 'lower' || step === 'drag' || step === 'curl')) {
-      const rem = field.lower(tip.x, tip.z, op.zone ? ZR : 0.85, tip.y, floorFn, Math.min(cap - load, cap * dt * 0.42));   // fills in about 2.4 s of cutting (the stroke is TD)
+      const rem = field.lower(tip.x, tip.z, op.zone ? ZR : 0.85, tip.y, floorFn, Math.min(cap - load, cap * dt * 0.26));   // fills in about 3.9 s of cutting (the stroke is TD)
       load += rem; op.took += rem; emitAcc += rem * 30 / (op.zone ? ZK : 1);
       while (emitAcc > 1) { // clods spill over the lip, dust puffs off the cut
         emitAcc -= 1; const a = rand() * 6.283, sp = 0.6 + rand() * 1.4;

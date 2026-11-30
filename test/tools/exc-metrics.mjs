@@ -70,21 +70,20 @@ export function analyze(F, { skip = 12, label = '' } = {}) {
   // 2. accelerations: biggest single frame velocity step
   R.accel = names.map((n, c) => { let m = 0, at = 0; for (let i = skip * 30 + 1; i < F.length; i++) { const d = Math.abs(S.v[c][i] - S.v[c][i - 1]); if (d > m) { m = d; at = i; } } return { name: n, dv: m, perS2: m / DT, t: F[at].t, step: F[at].step, ok: m <= 0.06 }; });
   // 3. reversals per cylinder per phase (a phase = a run of one step name); velocity deadband 0.015 m/s
-  const P = phases(F).filter(p => p.a >= skip * 30), rev = {};
+  const P = phases(F).filter(p => p.a >= skip * 30 && p.b < F.length - 1), rev = {};   // (the phase still running at the end of the record is left out)
   for (const p of P) for (let c = 0; c < 3; c++) {
     let last = 0, n = 0; for (let i = p.a; i <= p.b; i++) { const s = sgn(S.v[c][i], 0.015); if (s && last && s !== last) n++; if (s) last = s; }
     const key = p.name; rev[key] = rev[key] || [0, 0, 0]; rev[key][c] = Math.max(rev[key][c], n);
   }
   R.rev = rev; R.revMax = Math.max(0, ...Object.values(rev).flat());
   // 4. dig stroke: stick angle from vertical (deg, + out from the machine, - tucked under) at the start and end of the fill
-  const cy = cycles(F).filter(c => F[c.i].t >= skip); R.cyc = cy.map(c => { const k = c.k, p = P0(F, k); return p; });
-  const out = i => (F[i].a1 + F[i].a2 + Math.PI / 2) * R2D;
-  R.stroke = cy.map(c => { const pp = phases(F), p = pp[c.k]; let tuck = 1e9; for (let i = p.a; i <= p.b; i++) tuck = Math.min(tuck, out(i)); return { t: F[c.i].t, start: out(p.a), end: out(p.b), minTuck: tuck, rStart: F[p.a].r, rEnd: F[p.b].r, dur: (p.b - p.a + 1) * DT }; });
+  const cy = cycles(F).filter(c => F[c.i].t >= skip);   const out = i => (F[i].a1 + F[i].a2 + Math.PI / 2) * R2D;
+  R.stroke = cy.filter(c => phases(F)[c.k].b < F.length - 1).map(c => { const pp = phases(F), p = pp[c.k]; let tuck = 1e9; for (let i = p.a; i <= p.b; i++) tuck = Math.min(tuck, out(i)); return { t: F[c.i].t, start: out(p.a), end: out(p.b), minTuck: tuck, rStart: F[p.a].r, rEnd: F[p.b].r, dur: (p.b - p.a + 1) * DT }; });
   R.strokeOk = R.stroke.length > 0 && R.stroke.every(s => s.start >= 30 && s.start <= 45 && Math.abs(s.end) <= 10 && s.minTuck >= -12);
   // 5. bucket rotation: clear of both stops except the carry curl; dump opening
   { let mnLo = 1e9, mnHi = 1e9; for (let i = skip * 30; i < F.length; i++) { const a3 = F[i].a3, carry = F[i].tgph <= ARMK.PH.carry + 0.06; mnHi = Math.min(mnHi, LIM.a3[1] - a3); if (!carry) mnLo = Math.min(mnLo, a3 - LIM.a3[0]); }
     R.bucketClear = { lo: mnLo * R2D, hi: mnHi * R2D, ok: mnLo >= 8 * D2R && mnHi >= 8 * D2R };
-    R.dump = []; for (const p of P) if (p.name === 'dump') { let mx = -1e9; for (let i = p.a; i <= p.b; i++) mx = Math.max(mx, F[i].ph); let mn = 1e9; for (let i = Math.max(0, p.a - 90); i <= p.a; i++) mn = Math.min(mn, F[i].ph); R.dump.push((mx - mn) * R2D); }
+    R.dump = []; for (const p of P) if (p.name === 'dump') { let mx = -1e9; for (let i = p.a; i <= p.b; i++) mx = Math.max(mx, F[i].a3); R.dump.push((mx - F[p.a].a3) * R2D); }   // the bucket joint's rotation from where the dump begins (carry curl) to its widest
     R.dumpOk = R.dump.length > 0 && R.dump.every(d => d >= 100 && d <= 120); }
   // 6. blending, per cycle (bite start to next bite start): intervals of >= 0.5 s with three or more functions moving, and the longest all-at-rest gap (truck waits excluded)
   R.blend = [];
@@ -119,7 +118,6 @@ export function analyze(F, { skip = 12, label = '' } = {}) {
   // pour only over the body: frames where the load drops outside the bed (not a side cast)
   return R;
 }
-function P0() { return null; }
 
 export function report(R, label = '') {
   const f = (v, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : String(v)), L = [];
