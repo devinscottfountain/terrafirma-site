@@ -27,7 +27,7 @@
 // while the dig view is showing (corners at a human pace, live edge, snap ring), digs each one out like a visitor's zone,
 // then fades it, heals the ground back and picks a new spot in the pit (see demoTick).
 import { SITE, hF, hD } from './sol-terrain.js';
-import { EXC_LIMITS } from './sol-machines.js';
+import { EXC_LIMITS, EXC_PIN, excFK } from './sol-machines.js';
 import { rand } from './sol-rand.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -46,8 +46,17 @@ const RMIN = 5, RMAX = 11.2, RWORK = 7.6;   // reach band for a target from the 
 // travel (CAT 336 class at this scale): top speed m/s, acceleration m/s2, turn rate on the spot rad/s and its acceleration
 const VMAX = 1.6, ACC = 0.7, YAWR = 0.42, YACC = 0.55;
 const TRACK = 1.79;                         // track centre offset from the machine axis, m
-// the servos: [top speed, acceleration] per function (swing rad/s, reach and height m/s, bucket rad/s). A loaded swing tops out at LOADED of it.
-const SV = { sw: [0.85, 0.62], r: [2.4, 3.0], y: [2.4, 3.2], ph: [1.6, 4.2] }, LOADED = 0.85;
+// the swing servo: top speed (CAT 336: 8.75 rpm = 52.5 deg/s), acceleration (full speed in about 1.5 s; it brakes as hard as it accelerates).
+// A loaded swing tops out at LOADED of it.
+const SV = { sw: [0.916, 0.61] }, LOADED = 0.85;
+// the arm is servoed in CYLINDER space like the real machine: each cylinder follows its target length at the speed the pumps give
+// it (CAT 336 pump flow over the bore and stroke, model m/s: [extend, retract]; boom extend = raise, stick extend = crowd in,
+// bucket extend = curl), reaching full speed in RAMP s, cushioned over the last CUSH of its stroke. Three or more functions at once
+// share the flow (SHARE of each). The joints come from the cylinder lengths, and cur.r / cur.y / cur.ph from the real joints.
+const CAPS = [[0.23, 0.36], [0.40, 0.51], [0.34, 0.51]], CKEY = ['boom', 'stick', 'bucket'], RAMP = 0.45, CUSH = 0.08, SHARE = 0.8;
+const TURY = PIN_Y - EXC_PIN.P0[1];   // the swing centre's height over the root: excFK works in the turret's frame
+// the joint box the planner may ask for: 2 degrees off the boom and stick stops, 8 degrees off the bucket's (it never rides an end stop)
+const LW = { a1: [EXC_LIMITS.a1[0] + 0.035, EXC_LIMITS.a1[1] - 0.035], a2: [EXC_LIMITS.a2[0] + 0.035, EXC_LIMITS.a2[1] - 0.035], a3: [EXC_LIMITS.a3[0] + 0.14, EXC_LIMITS.a3[1] - 0.14] };
 const HOLD_CAST = 15;                      // s: a full bucket waits this long for a truck, then goes on the ground beside the machine
 const CLR = 0.4;                            // m: what the bucket keeps over the ground (outside a bite) and over a truck's rails or load
 const CLICK_PX = 6;                         // a press that moves further than this is a drag or a scroll, not a click
@@ -97,7 +106,10 @@ export function solveArm(xr, yr, ph, o, L = EXC_LIMITS) {
 export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCALE, parts, clock, haul = null, intro: introCfg = null, gesture: gestureCfg = '' }) {
   const MS = MSCALE, E = SITE.E, Z = SITE.digZone, home = { x: E.x, z: E.z, yaw: E.yaw };
   const body = { x: E.x, z: E.z, yaw: E.yaw, speed: 0, yawV: 0, dist: 0, dl: 0, dr: 0 };
-  const cur = { sw: 0, r: 7, y: 2, ph: PH.carry }, tg = { ...cur }, vel = { sw: 0, r: 0, y: 0, ph: 0 };
+  const cur = { sw: 0, r: 7, y: 2, ph: PH.carry }, tg = { ...cur }, vel = { sw: 0, r: 0, y: 0, ph: 0 };   // cur.r / y / ph: the real tip (from the joints), vel.r / y: its measured speed
+  const cyl = new Float64Array(3), cvel = new Float64Array(3), ctg = new Float64Array(3);   // cylinder lengths (boom, stick, bucket; model m), speeds, targets
+  const TA = { a1: 0, a2: 0, a3: 0, pe: 0 }, fk = {}, fk2 = {};
+  let flow = 1;
   const ARM = { a1: 0.2, a2: -1.5, a3: -0.3, pe: PH.carry };
   const dumpAt = { x: 0, z: 0, on: false };   // where a ground dump lands (no truck kit only): fixed when the dump starts
   let load = 0, user = false, everClicked = false, lastInput = -1e9, doneT = -1e9, relaxT = 0, poured = 0;
@@ -454,7 +466,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     along(tg.sw, tg.r, tmp); tg.y = ground(tmp.x, tmp.z) + (load > CAP * 0.15 ? 2.9 : 2.5); tg.ph = PH.carry;
   }
   // the hinge (stick end) at (r, y): the tip target that puts it there with the bucket at its current angle
-  function hingeTo(r, y) { const c = Math.cos(ARM.pe), s = Math.sin(ARM.pe); tg.r = r + (TX * c - TY * s) * MS; tg.y = y + (TX * s + TY * c) * MS; }
+  function hingeTo(r, y) { const c = Math.cos(tg.ph), s = Math.sin(tg.ph); tg.r = r + (TX * c - TY * s) * MS; tg.y = y + (TX * s + TY * c) * MS; }
   // the drop point for this pass: along the body from near the tail, spread over the passes, in reach
   const drop = { x: 0, z: 0, r: 0, sw: 0 };
   // side-cast: where a full bucket goes when no truck comes for HOLD_CAST s. Away from the bay, off any truck, out of the zone
@@ -689,45 +701,93 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
       }
     }
     if (tg.y < f) tg.y = f;
-    if (cur.y < f) cur.y += Math.min(f - cur.y, dt * 3.5);   // never sink: the arm lifts out on its own if the ground rose under it
   }
-  // after the IK: where the bucket really is, in the world (the joints may have stopped short of the target, and the machine sits tilted
-  // on the ground). Any point of it in the ground (outside a bite; inside one, the hinge) lifts the tip target by that much and the arm
-  // is solved again, so what is drawn never cuts the ground; over a truck, the same against its top.
+  // after the arm moved: where the bucket really is, in the world (the machine sits tilted on the ground, the ground may have risen under
+  // it). Any point of it in the ground (outside a bite; inside one, the hinge) or in a truck's top lifts it: the boom cylinder takes the
+  // difference at once but never past its own speed cap (and the guards raise the target, so the planner is already lifting).
   const wp = new THREE.Vector3(), BKW = []; for (const [x, y] of BKP) for (const z of [-0.62, 0, 0.62]) BKW.push([x, y, z]);
-  function settle() {
+  function settle(dt) {
     const bite = step === 'lower' || step === 'drag' || step === 'curl';
-    for (let it = 0; it < 3; it++) {
-      exc.root.updateMatrixWorld(true);
-      let lift = 0;
-      const A = trucksArcs(), over = A.filter(S => S.on && inArc(cur.sw, S, 0.14));
-      for (let i = 0; i < BKW.length; i++) {
-        if (bite && i > 2) continue;   // a bite: the hinge only (the first three are the hinge, across the bucket)
-        wp.set(BKW[i][0], BKW[i][1], BKW[i][2]); exc.bucket.localToWorld(wp);
-        lift = Math.max(lift, ground(wp.x, wp.z) + (bite ? 0.1 : 0.08) - wp.y);
-        for (const S of over) if (Math.hypot(wp.x - body.x, wp.z - body.z) >= S.rMin - 0.3) lift = Math.max(lift, S.top + 0.08 - wp.y);
-      }
-      if (lift <= 1e-3) return;
-      cur.y += lift * 1.05 + 0.01; tg.y = Math.max(tg.y, cur.y); if (vel.y < 0) vel.y = 0; ik();
+    exc.root.updateMatrixWorld(true);
+    let lift = 0;
+    const A = trucksArcs(), over = A.filter(S => S.on && inArc(cur.sw, S, 0.14));
+    for (let i = 0; i < BKW.length; i++) {
+      if (bite && i > 2) continue;   // a bite: the hinge only (the first three are the hinge, across the bucket)
+      wp.set(BKW[i][0], BKW[i][1], BKW[i][2]); exc.bucket.localToWorld(wp);
+      lift = Math.max(lift, ground(wp.x, wp.z) + (bite ? 0.1 : 0.08) - wp.y);
+      for (const S of over) if (Math.hypot(wp.x - body.x, wp.z - body.z) >= S.rMin - 0.3) lift = Math.max(lift, S.top + 0.08 - wp.y);
     }
+    if (lift <= 1e-3) return;
+    tg.y = Math.max(tg.y, cur.y + lift * 1.2 + 0.05);   // and the plan lifts with it
+    // the boom cylinder's share: tip rise per metre of boom cylinder, by a small step of a1
+    excFK(ARM.a1, ARM.a2, ARM.a3, fk2); const L0 = fk2.L1, y0 = tipY(fk2, ARM.a1 + ARM.a2 + ARM.a3);
+    excFK(ARM.a1 + 1e-3, ARM.a2 - 1e-3, ARM.a3, fk2); const j = (tipY(fk2, ARM.a1 + ARM.a2 + ARM.a3) - y0) * MS / (fk2.L1 - L0);
+    // (a2 - 1e-3 keeps the stick's world angle: the tip rises by the boom alone)
+    let dL = Math.min(lift / Math.max(j, 0.5), (CAPS[0][0] * flow * 1.04 - cvel[0]) * dt); if (dL <= 0) return;
+    cyl[0] = Math.min(cyl[0] + dL, EXC_LIMITS.lmax.boom); cvel[0] += dL / dt;
+    armPose(); exc.setArm(ARM.a1, ARM.a2, ARM.a3, cur.sw);
   }
+  const tipY = (o, pe) => o.hy + TURY + TX * Math.sin(pe) + TY * Math.cos(pe);
+  // the swing servo (the arm has its own, below): speed and acceleration limits, easing in and out
   function servo(dt) {
-    const loaded = load > CAP * 0.15;
-    for (const k in SV) {
-      const vm = SV[k][0] * (k === 'sw' && loaded ? LOADED : 1), am = SV[k][1];
-      const e = k === 'sw' ? wrap(tg[k] - cur[k]) : tg[k] - cur[k];
-      const vd = Math.sign(e) * Math.min(vm, Math.sqrt(2 * am * Math.abs(e)) * 0.95);
-      vel[k] += clamp(vd - vel[k], -am * dt, am * dt);
-      let d = vel[k] * dt; if (Math.abs(d) > Math.abs(e) && d * e > 0 && Math.abs(vel[k]) <= am * dt * 1.01) { d = e; vel[k] = 0; }   // settle (a slow arrival only: a fast one brakes on)
-      cur[k] += d;
+    const loaded = load > CAP * 0.15, vm = SV.sw[0] * (loaded ? LOADED : 1) * flow, am = SV.sw[1];
+    const e = wrap(tg.sw - cur.sw);
+    const vd = Math.sign(e) * Math.min(vm, Math.sqrt(2 * am * Math.abs(e)) * 0.95);
+    vel.sw += clamp(vd - vel.sw, -am * dt, am * dt);
+    let d = vel.sw * dt; if (Math.abs(d) > Math.abs(e) && d * e > 0 && Math.abs(vel.sw) <= am * dt * 1.01) { d = e; vel.sw = 0; }   // settle (a slow arrival only: a fast one brakes on)
+    cur.sw = wrap(cur.sw + d);
+  }
+  // task targets (reach, height, bucket angle) -> joint targets (the solver, inside the joint box) -> cylinder length targets
+  function armTargets() {
+    solveArm(tg.r / MS, (tg.y - rootY) / MS, tg.ph, TA, LW);
+    excFK(TA.a1, TA.a2, TA.a3, fk);
+    if (fk.closed && Number.isFinite(fk.L1 + fk.L2 + fk.L3)) { ctg[0] = fk.L1; ctg[1] = fk.L2; ctg[2] = fk.L3; }
+  }
+  // one cylinder to its target: a velocity cap per direction (shared flow, cushioned at the stroke ends), an acceleration cap, and the
+  // braking curve onto the target (as hard as it accelerates). Returns the speed the pumps are asked for (for the flow share).
+  function cylWant(c) {
+    const e = ctg[c] - cyl[c], up = e > 0, k = CKEY[c], st = EXC_LIMITS.strokes[k], edge = up ? EXC_LIMITS.lmax[k] - cyl[c] : cyl[c] - EXC_LIMITS.lmin[k];
+    const am = Math.max(CAPS[c][0], CAPS[c][1]) / RAMP, cap = CAPS[c][up ? 0 : 1] * clamp(edge / (CUSH * st), 0.15, 1);
+    return Math.abs(e) < 1e-4 ? 0 : Math.sign(e) * Math.min(cap, Math.sqrt(2 * am * Math.abs(e)) * 0.95);
+  }
+  const vdw = [0, 0, 0];
+  function armServo(dt) {
+    armTargets();
+    let act = 0; for (let c = 0; c < 3; c++) { vdw[c] = cylWant(c); if (Math.abs(vdw[c]) > 0.25 * CAPS[c][vdw[c] > 0 ? 0 : 1]) act++; }
+    if (Math.abs(wrap(tg.sw - cur.sw)) > 0.06 || Math.abs(vel.sw) > 0.25) act++;
+    flow += ((act >= 3 ? SHARE : 1) - flow) * Math.min(1, dt / 0.3);   // (the share eases in and out: no step in any speed)
+    for (let c = 0; c < 3; c++) {
+      const am = Math.max(CAPS[c][0], CAPS[c][1]) / RAMP, e = ctg[c] - cyl[c], up = vdw[c] > 0 || (vdw[c] === 0 && cvel[c] > 0);
+      const vd = Math.sign(vdw[c]) * Math.min(Math.abs(vdw[c]), CAPS[c][vdw[c] > 0 ? 0 : 1] * flow);
+      cvel[c] += clamp(vd - cvel[c], -am * dt, am * dt);
+      let d = cvel[c] * dt; if (Math.abs(d) > Math.abs(e) && d * e > 0 && Math.abs(cvel[c]) <= am * dt * 1.01) { d = e; cvel[c] = 0; }   // settle on the target
+      cyl[c] += d;
     }
-    cur.sw = wrap(cur.sw);
+    armPose();
   }
-  function ik() {
-    // tip target in the turret plane, model units, relative to the root
-    solveArm(cur.r / MS, (cur.y - rootY) / MS, cur.ph, ARM);
-    exc.setArm(ARM.a1, ARM.a2, ARM.a3, cur.sw);
+  // cylinder lengths -> joint angles (each cylinder alone fixes one joint: Newton from the last angle), then the real tip from the joints
+  const fBoom = a => excFK(a, 0, 0, fk2).L1, fStick = a => excFK(0, a, 0, fk2).L2, fBucket = a => (excFK(0, 0, a, fk2), fk2.closed ? fk2.L3 : NaN);
+  function inv(fn, L, a, lo, hi) {
+    for (let i = 0; i < 6; i++) {
+      const v = fn(a), s = (fn(a + 1e-5) - v) / 1e-5, da = (L - v) / s;
+      if (!(Math.abs(da) < 1)) break;
+      a = clamp(a + da, lo, hi); if (Math.abs(da) < 1e-10) break;
+    }
+    return a;
   }
+  function armPose() {
+    ARM.a1 = inv(fBoom, cyl[0], ARM.a1, EXC_LIMITS.a1[0], EXC_LIMITS.a1[1]); ARM.a2 = inv(fStick, cyl[1], ARM.a2, EXC_LIMITS.a2[0], EXC_LIMITS.a2[1]); ARM.a3 = inv(fBucket, cyl[2], ARM.a3, EXC_LIMITS.a3[0], EXC_LIMITS.a3[1]);
+    ARM.pe = ARM.a1 + ARM.a2 + ARM.a3;
+  }
+  // after the pose is set: the real tip (reach and height over the ground plane, world m) and bucket angle, and the speeds they move at
+  const lastTip = { r: 0, y: 0 };
+  function readTip(dt) {
+    excFK(ARM.a1, ARM.a2, ARM.a3, fk); const pe = ARM.pe, c = Math.cos(pe), s = Math.sin(pe);
+    const r = (fk.hx + TX * c - TY * s) * MS, y = rootY + tipY(fk, pe) * MS;
+    if (dt > 0) { vel.r += ((r - lastTip.r) / dt - vel.r) * 0.5; vel.y += ((y - lastTip.y) / dt - vel.y) * 0.5; }
+    cur.r = lastTip.r = r; cur.y = lastTip.y = y; cur.ph = pe;
+  }
+  function ik() { exc.setArm(ARM.a1, ARM.a2, ARM.a3, cur.sw); }
 
   // ------------------------------------------------------------------ ground contact: carve, fill, and the load into the truck
   // the floor under the teeth: in a zone op only the zone is cut (down to its floor); otherwise grade - OVER
@@ -1013,7 +1073,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
       if (!user && !op.on && (step === 'idle')) autopilot();
       if (haul) haul.setExcavator(body.x, body.z);
       frameN++; run(dt);
-      seat(); guard(dt); servo(dt); ik(); settle(); contact(dt, t); if (relaxT > 0 || step === 'dump') settle();   // (the ground under it may have just moved)
+      seat(); guard(dt); servo(dt); armServo(dt); readTip(dt); ik(); settle(dt); readTip(0); contact(dt, t); if (relaxT > 0 || step === 'dump') { settle(dt); readTip(0); }   // (the ground under it may have just moved)
       if (haul) { const a = body.yaw + cur.sw, r = cur.r + 1.6; exc.stick.getWorldPosition(wp); const ys = wp.y; haul.setArm(true, body.x, body.z, body.x + Math.cos(a) * r, body.z - Math.sin(a) * r, Math.min(tip.y - 0.4, ys)); }
     },
     // world points of the arm for shadows and the HUD: boom pin, stick end, teeth
@@ -1041,6 +1101,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
   };
   // start mid-cycle with a fresh bite so the first frame already has the arm in the pit
   seat(); pickSpot(pick0); startOp('dig', pick0.x, pick0.z, false);
-  aimAt(op.x, op.z, 1.3); cur.sw = tg.sw; cur.r = tg.r; along(cur.sw, cur.r, tmp); cur.y = tg.y = ground(tmp.x, tmp.z) + 1.2; cur.ph = tg.ph = PH.open; ik(); go('lower');
+  aimAt(op.x, op.z, 1.3); cur.sw = tg.sw; cur.r = tg.r; along(cur.sw, cur.r, tmp); cur.y = tg.y = ground(tmp.x, tmp.z) + 1.2; cur.ph = tg.ph = PH.open;
+  solveArm(cur.r / MS, (cur.y - rootY) / MS, cur.ph, ARM, LW); excFK(ARM.a1, ARM.a2, ARM.a3, fk); cyl[0] = fk.L1; cyl[1] = fk.L2; cyl[2] = fk.L3; ARM.pe = ARM.a1 + ARM.a2 + ARM.a3; readTip(0); ik(); go('lower');
   return api;
 }
