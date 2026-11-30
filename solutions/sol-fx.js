@@ -2,6 +2,7 @@
 // particles, the sky haze behind everything, and a small post chain (bloom, the film's warm grade, vignette, grain, soft
 // canvas edges). Every program here is compiled by warm() in solutions.js.
 import { H_GLSL, D_GLSL, SITE } from './sol-terrain.js';
+import { FIELD_GLSL, PLAN_GLSL, PLAN } from './sol-plan-surf.js';
 import { MSAA, POST_MAX } from '../env.js';   // diagnostic switches: ?msaa=0|2|4, ?post=0 (no bloom)
 
 // Palette (display sRGB hex). The host can override any of these with CSS custom properties of the same name
@@ -37,22 +38,14 @@ export function dotMaterial(THREE, U, { cull = false } = {}) {
     uniforms: U, transparent: true, depthWrite: false, defines: cull ? { PHONE_CULL: 1 } : {},
     vertexShader: /* glsl */ `
       attribute vec4 aD;
-      uniform sampler2D uField; uniform vec4 uFieldT;
-      uniform float uT, uMorph, uDensity, uMinS, uPx, uPR, uSizeK, uNear, uMaxPx;
+      uniform float uT, uDensity, uMinS, uPx, uPR, uSizeK, uNear, uMaxPx;
       uniform vec3 uWA, uWB, uSun, uCamP, uDot, uCut, uFill, uHaze, uAmb, uSunC;
       uniform vec4 uPulse, uScan, uBucket, uFog, uPit, uBoxA[6], uBoxB[6];
       varying vec4 vC;
       ${H_GLSL}
       ${D_GLSL}
-      // field: bilinear (R delta, G marks) plus its xz gradient
-      vec4 fieldAt(vec2 p, out vec2 grad){
-        vec2 u = (p - uFieldT.xy) / uFieldT.z - .5; grad = vec2(0.);
-        if (u.x < 0. || u.y < 0. || u.x > uFieldT.w - 1.01 || u.y > uFieldT.w - 1.01) return vec4(0.);
-        ivec2 i = ivec2(u); vec2 f = u - vec2(i);
-        vec2 a = texelFetch(uField, i, 0).rg, b = texelFetch(uField, i + ivec2(1, 0), 0).rg, c = texelFetch(uField, i + ivec2(0, 1), 0).rg, d = texelFetch(uField, i + ivec2(1, 1), 0).rg;
-        grad = vec2(mix(b.r - a.r, d.r - c.r, f.y), mix(c.r - a.r, d.r - b.r, f.x)) / uFieldT.z;
-        return vec4(mix(mix(a, b, f.x), mix(c, d, f.x), f.y), 0., 0.);
-      }
+      ${FIELD_GLSL}
+      ${PLAN_GLSL}
       // nearest texel of the dig delta (shadow marching only)
       float fieldNear(vec2 p){
         vec2 u = (p - uFieldT.xy) / uFieldT.z;
@@ -65,7 +58,8 @@ export function dotMaterial(THREE, U, { cull = false } = {}) {
 #ifdef PHONE_CULL
         // phones: a far dot (w > 20 m: the height error of the edit field and the morph, about 4 m, moves it under .55 NDC) well outside the
         // view skips the shadow march and the lighting (the tight phone framing leaves most of the cloud off screen)
-        { vec4 cc = projectionMatrix*modelViewMatrix*vec4(p.x, hF(p), p.y, 1.);
+        { float yc = hF(p); yc = uPlanB.x + (yc - uPlanB.x)*mix(1., uPlanA.x, uWA.x);   // Planning shows the ground exaggerated
+          vec4 cc = projectionMatrix*modelViewMatrix*vec4(p.x, yc, p.y, 1.);
           if (cc.w > 20. && (abs(cc.x) > cc.w*1.75 || abs(cc.y) > cc.w*1.75)) { gl_Position = vec4(2., 2., 2., 1.); gl_PointSize = 0.; return; } }
 #endif
         vec2 fg; vec4 fd = fieldAt(p, fg);
@@ -84,11 +78,18 @@ export function dotMaterial(THREE, U, { cull = false } = {}) {
         vec3 w = mix(uWA, uWB, front);
         float ring = exp(-pow((dp - uPulse.z) / 2.2, 2.))*uPulse.w;
         float ds = distance(p, uScan.xy), scan = exp(-pow((ds - uScan.z) / 1.6, 2.))*uScan.w;
-        float h = mix(hE, hDs, uMorph*w.x) + ring*.35 + scan*.12;
+        // Planning (w.x): the surface is on its way from the existing ground to the design (this point's share q0), shown with the relief
+        // exaggerated about yref by the lift. Everywhere else this is the plain existing ground.
+        float q0 = planQ(p), hCur = mix(hE, hDs, q0*w.x), cfc = hCur - hDs, gain = mix(1., uPlanA.x, w.x);
+        float h = uPlanB.x + (hCur - uPlanB.x)*gain + ring*.35 + scan*.12;
         vec4 mv = modelViewMatrix*vec4(p.x, h, p.y, 1.);
         gl_Position = projectionMatrix*mv;
         // light: analytic + dug gradient, sun, terrain self-shadow, machine shadows (boxes swept along the sun)
         vec2 g = aG + fg;
+        if (w.x > .001) {   // slope of the displayed surface: existing slope toward the design slope, times the gain
+          vec2 gD = (vec2(hD(p + vec2(e, 0.), h0 + aG.x*e), hD(p + vec2(0., e), h0 + aG.y*e)) - hDs) / e;
+          g = mix(g, mix(g, gD, q0)*uPlanA.x, w.x);
+        }
         vec3 n = normalize(vec3(-g.x, 1., -g.y));
         float lam = clamp(dot(n, uSun)*.85 + .22, 0., 1.), sh = 1. - tsh*.85;   // half-lambert: grazing sun still reads the relief
         for (int k = 0; k < 6; k++) {
@@ -112,14 +113,16 @@ export function dotMaterial(THREE, U, { cull = false } = {}) {
         float amt = smoothstep(.04, 1.3, abs(cf)), atG = 1. - smoothstep(.06, .22, abs(cf));
         vec3 heat = cf > 0. ? uCut : uFill;
         vec3 cDig = mix(lit, heat*(1.9 + 1.1*lam), bp*amt) + bp*atG*vec3(1.6, 1.5, 1.3);
-        // plan: calm, near flat light, the whole site in cut and fill, design contours echoed in the dots
-        float cl = fract(h / 1.0), con = 1. - smoothstep(0., .06, min(cl, 1. - cl));
-        vec3 cPlan = alb*(.32 + .26*lam) + mix(vec3(0.), (cf > 0. ? uCut : uFill)*1.7, smoothstep(.06, 1.3, abs(cf))) + alb*con*.14;
+        // plan: calm light (no hillshade on the flat drawing), tinted where the surface is off target: cut (above) in the cut colour,
+        // fill (below) in the fill colour, deeper for more to move, neutral within the tolerance
+        float lamP = mix(.5, lam, smoothstep(0., .5, uPlanB.y)), aT = abs(cfc);
+        float tintA = uPlanA.z*smoothstep(${PLAN.tol.toFixed(3)}, ${(PLAN.tol * 3.5).toFixed(3)}, aT)*(.55 + .45*smoothstep(.1, 1.1, aT));
+        vec3 cPlan = mix(alb*(.36 + .34*lamP)*mix(.8, 1., uPlanB.y), (cfc > 0. ? uCut : uFill)*(1.5 + .9*lamP), tintA*.88);
         // exec: lit ground, a touch brighter so the whole site reads
         vec3 cExec = lit*1.18;
         // as built: ground the machines have dug reads as a bright fresh scan in the survey views
         float asb = smoothstep(.08, .6, -fd.x);
-        cPlan = mix(cPlan, vec3(1., .93, .8)*.9, asb*.75); cExec += vec3(1., .9, .72)*asb*.5;
+        cPlan = mix(cPlan, vec3(1., .93, .8)*.9, asb*(1. - q0)*(1. - tintA)*.35); cExec += vec3(1., .9, .72)*asb*.5;
         // survey cues: dug walls and pile flanks outline themselves (field slope), faint elevation bands
         float edge = smoothstep(.35, 1.1, length(fg)), bl = fract(h / .5), band = 1. - smoothstep(0., .1, min(bl, 1. - bl));
         vec3 cue = vec3(1., .86, .66);
@@ -135,6 +138,8 @@ export function dotMaterial(THREE, U, { cull = false } = {}) {
         float sT = uMinS*uPR*dist / uPx, keep = clamp(aD.x*aD.x / max(sT*sT, 1e-8), 0., 1.);
         float a = (.74 + .26*aD.w)*(.14 + .86*fogA)*site*(1. - smoothstep(keep*.75, keep + 1e-4, aD.w));
         a *= smoothstep(uNear, uNear*2.5, dist);
+        { vec2 bq = abs(p - vec2(${PLAN.bx.toFixed(1)}, ${PLAN.bz.toFixed(1)})) - vec2(${PLAN.bhx.toFixed(1)}, ${PLAN.bhz.toFixed(1)});   // Planning: the site is crisp, the land around it recedes
+          a *= mix(1., (.13 + .87*(1. - smoothstep(0., 3., max(bq.x, bq.y))))*uPlanA.w, w.x); }
         float ps = max(aD.x, sT)*uSizeK*(1. + ring*.9 + scan*.3)*uPx / max(.1, -mv.z);
         if (ps < 1.1*uPR) { a *= ps / (1.1*uPR); ps = 1.1*uPR; }
         ps = min(ps, uMaxPx*uPR);
@@ -154,7 +159,7 @@ export function dotMaterial(THREE, U, { cull = false } = {}) {
 // ------------------------------------------------------------------ screen-space lines
 // Quads per segment widened in screen space. aSE.x = side, aSE.y = end. aT: 0..1 along the line set (reveal, flow, head),
 // aK: brightness of the segment. One program for every line set.
-const LINE_VS = /* glsl */ `
+export const LINE_VS = /* glsl */ `
   vec2 lineOff(vec2 ps, vec2 qs, vec2 se, float w, out float vD){
     vec2 d = se.y > .5 ? ps - qs : qs - ps; float L = length(d); d = L > 1e-5 ? d / L : vec2(1., 0.);
     float hw = w*.5 + 1.; vD = se.x*hw;

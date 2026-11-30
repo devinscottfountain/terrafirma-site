@@ -885,7 +885,11 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     }
     if (load <= 0 && !poured) { dumpAt.on = false; if (step !== 'dump') cast.on = false; }
     if (relaxT > 0) { relaxT -= dt; field.relax(dumpAt.x, dumpAt.z, 3.2, 2); }
-    const f = clamp(load / cap, 0, 1); loadMat.opacity = clamp(f * 1.6, 0, 1); loadPts.scale.setScalar(0.6 + 0.4 * f);
+    showLoad(clamp(load / cap, 0, 1));
+  }
+  // the bucket's load as it shows (0 empty .. 1 full): the points inside it and the heap. The Planning simulation drives it too (sol-plan.js).
+  function showLoad(f) {
+    loadMat.opacity = clamp(f * 1.6, 0, 1); loadPts.scale.setScalar(0.6 + 0.4 * f);
     heap.visible = f > 0.02; if (heap.visible) { const e = Math.sqrt(f); heap.scale.set(0.75 + 0.25 * e, 0.15 + 0.85 * e, 0.8 + 0.2 * e); }
   }
 
@@ -1138,6 +1142,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
       seat(); guard(dt); servo(dt); armServo(dt); readTip(dt); ik(); settle(dt); readTip(0); contact(dt, t); if (relaxT > 0 || step === 'dump') { settle(dt); readTip(0); }   // (the ground under it may have just moved)
       if (haul) { const a = body.yaw + cur.sw, r = cur.r + 1.6; exc.stick.getWorldPosition(wp); const ys = wp.y; haul.setArm(true, body.x, body.z, body.x + Math.cos(a) * r, body.z - Math.sin(a) * r, Math.min(tip.y - 0.4, ys)); }
     },
+    showLoad,
     // world points of the arm for shadows and the HUD: boom pin, stick end, teeth
     arm(outPin, outEnd) { exc.boom.getWorldPosition(outPin); exc.bucket.getWorldPosition(outEnd); },
     telemetry(out) {

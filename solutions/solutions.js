@@ -1,12 +1,14 @@
 // solutions.js: TerraFirma homepage Solutions scene. One continuous jobsite seen three ways, chosen by the page's tabs (never
-// by scroll), with a real camera flight between them:
-//   Orchestration (mode 1) = the dig: a drone chase cam behind one excavator, an operator HUD; desktop: draw a dig zone
-//                            (click corners, close on the first) and the excavator digs it out; the camera follows.
-//   Planning (mode 0)      = the blueprint: top down, the ground morphs to the design surface, contours, cut and fill.
-//   Execution (mode 2)     = breadth: high and wide, three machines on three jobs, live paths, tags, data links.
+// by scroll), with a real camera flight between them. Scene modes (home3d.js maps the tabs: planning 0, execution 1, orchestration 2):
+//   mode 1 (Execution tab)     = the dig: a drone chase cam behind one excavator, an operator HUD; desktop: draw a dig zone
+//                                (click corners, close on the first) and the excavator digs it out; the camera follows.
+//   mode 0 (Planning tab)      = a self-playing sequence on its own clock (sol-plan.js): flat site drawing, 3D terrain, cut / fill, simulation.
+//   mode 2 (Orchestration tab) = breadth: high and wide, three machines on three jobs, live paths, tags, data links.
 // The ground is a procedural survey point cloud lit by a low sun; the dig edits a persistent height field that the dots
 // and every machine read, so the hole stays for the page session and shows in all three views. No asset downloads.
-import { SITE, hF, hD, fieldGen, dotsGen, contoursGen, rectPoly } from './sol-terrain.js';
+import { SITE, hF, hD, fieldGen, dotsGen, rectPoly } from './sol-terrain.js';
+import { PLAN } from './sol-plan-surf.js';
+import { createPlan, planCam } from './sol-plan.js';
 import { createPacer } from './sol-sched.js';
 import { seedRand } from './sol-rand.js';
 export { createPacer };
@@ -34,7 +36,6 @@ const INTRO_KEY = 'tf:sol-dig-intro';   // sessionStorage: the dig intro has pla
 // ?hudpr=N pixel ratio ceiling of the 2D HUD canvas (default 2), ?solhz=N frame cap (0 = every display frame; 60 on a 120 Hz display halves the work, the clock still runs in real time)
 const QS0 = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
 const FREE_MS = QS0.get('free') === 'never' ? Infinity : QS0.get('free') != null && +QS0.get('free') >= 0 ? +QS0.get('free') * 1000 : 2500, HUD_PR = +QS0.get('hudpr') > 0 ? +QS0.get('hudpr') : 2, CAP_HZ = +QS0.get('solhz') > 0 ? +QS0.get('solhz') : 0;
-const TOPO_A = 0.2;      // contour strength in Planning without a [data-sol-topo] element (was .42 before #41)
 
 // Words (client-facing) come from data-sol-* attributes on the section or the mount; these are only fallbacks.
 const WORDS = {
@@ -46,6 +47,7 @@ const WORDS = {
   auto: ['hud-auto', 'Autopilot'], manual: ['hud-manual', 'Manual'], swing: ['hud-swing', 'Swing'], reach: ['hud-reach', 'Reach'],
   depth: ['hud-depth', 'To grade'], load: ['hud-load', 'Load'], grade_: ['hud-grade', 'Grade'],
   cut: ['label-cut', 'Cut'], fill: ['label-fill', 'Fill'],
+  planSheet: ['plan-sheet', 'Site plan'], planSub: ['plan-sheet-sub', 'Existing ground'], planTarget: ['plan-target', 'Target grade'],   // Planning: sheet title and sub line (step 0), target grade label (step 2)
 };
 
 // Working zones as ground polygons [[x, z], ...] (dig, haul, grade): the excavator's drive zone grown by its house radius,
@@ -82,46 +84,6 @@ export function machineZones(crew) {
   const lx0 = R.x0 - F.grade.hx + F.grade.off, lx1 = R.x1 + F.grade.hx + F.grade.off, lzh = R.zh + F.grade.hz, mx = (lx0 + lx1) / 2;
   const grade = rectPts(P.x + mx * c, P.z - mx * s, P.rot, (lx1 - lx0) / 2, lzh);
   return [dig, haul, grade];
-}
-
-// Topographic map (#41): the contour art lives in Webflow, an inline SVG inside [data-sol-topo] in the section (written by
-// solutions/tools/topo-svg.mjs, world metres: SVG x = x, SVG y = z). Its viewBox maps onto the 100 m site square, so swapped
-// art still lands on the site. Each line is draped on the design surface. Returns segments in the buildContours layout
-// [x0, y0, z0, x1, y1, z1, t, major], or null (no element, no paths) so the caller falls back to the built-in contours.
-const TOPO_HALF = 50, TOPO_SUB = 1.2;   // m: half the site square, longest draped piece
-export function topoFromSvg(el) {
-  const svg = el && el.querySelector('svg'), vb = svg && (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
-  if (!vb || vb.length !== 4 || !(vb[2] > 0 && vb[3] > 0)) return null;
-  const k = (TOPO_HALF * 2) / Math.max(vb[2], vb[3]), cx = SITE.centre.x, cz = SITE.centre.z;
-  const ox = cx - (vb[0] + vb[2] / 2) * k, oz = cz - (vb[1] + vb[3] / 2) * k, out = [];
-  for (const p of svg.querySelectorAll('path')) {
-    const major = p.closest('[data-major]') ? 1 : 0, tok = (p.getAttribute('d') || '').match(/[a-df-z]|-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) || [];
-    let i = 0, cmd = '', x = 0, z = 0, sx = 0, sz = 0;
-    const seg = (nx, nz) => {   // one straight piece in SVG units, cut so it follows the ground
-      const ax = ox + x * k, az = oz + z * k, bx = ox + nx * k, bz = oz + nz * k, n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / TOPO_SUB));
-      for (let q = 0; q < n; q++) {
-        const x0 = lerp(ax, bx, q / n), z0 = lerp(az, bz, q / n), x1 = lerp(ax, bx, (q + 1) / n), z1 = lerp(az, bz, (q + 1) / n);
-        const t = Math.min(1, Math.hypot((x0 + x1) / 2 - cx, (z0 + z1) / 2 - cz) / (TOPO_HALF * 1.2));
-        out.push(x0, hD(x0, z0) + 0.05, z0, x1, hD(x1, z1) + 0.05, z1, t, major);
-      }
-      x = nx; z = nz;
-    };
-    while (i < tok.length) {
-      if (/[a-z]/i.test(tok[i])) cmd = tok[i++];
-      const C = cmd.toUpperCase(), r = cmd !== C, n = () => +tok[i++];
-      if (C === 'Z') { seg(sx, sz); cmd = ''; continue; }
-      if (!C || i >= tok.length) break;
-      if (C === 'M') { const a = n(), b = n(); x = r ? x + a : a; z = r ? z + b : b; sx = x; sz = z; cmd = r ? 'l' : 'L'; }
-      else if (C === 'L' || C === 'T') { const a = n(), b = n(); seg(r ? x + a : a, r ? z + b : b); }
-      else if (C === 'H') { const a = n(); seg(r ? x + a : a, z); }
-      else if (C === 'V') { const a = n(); seg(x, r ? z + a : a); }
-      else { // curves and arcs: straight to the end point (the generator writes straight lines only)
-        const m = C === 'C' ? 6 : C === 'S' || C === 'Q' ? 4 : C === 'A' ? 7 : 0; if (!m) break;
-        i += m - 2; const a = n(), b = n(); seg(r ? x + a : a, r ? z + b : b);
-      }
-    }
-  }
-  return out.length ? out : null;
 }
 
 // Async: the build runs in slices of about 6 ms and yields to the browser between them (sol-sched.js), so it never holds a scrolled frame
@@ -165,13 +127,14 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     uT: TU, uPx: { value: 1000 }, uPR: PRU, uSun: { value: sun }, uCamP: { value: new THREE.Vector3() },
     uDot: { value: col(pal.dot) }, uCut: { value: col(pal.cut) }, uFill: { value: col(pal.fill) }, uHaze: { value: col(pal.haze) },
     uAmb: { value: new THREE.Vector3(0.2, 0.22, 0.27) }, uSunC: { value: new THREE.Vector3(2.4, 1.7, 1.12) },
-    uField: { value: null }, uFieldT: { value: null }, uMorph: { value: 0 }, uDensity: { value: 1 }, uMinS: { value: 0 }, uSizeK: { value: 0.3 }, uNear: { value: 2 }, uMaxPx: { value: 7 },
+    uField: { value: null }, uFieldT: { value: null }, uDensity: { value: 1 }, uMinS: { value: 0 }, uSizeK: { value: 0.3 }, uNear: { value: 2 }, uMaxPx: { value: 7 },
     uWA: { value: new THREE.Vector3(0, 1, 0) }, uWB: { value: new THREE.Vector3(0, 1, 0) },
     uPulse: { value: new THREE.Vector4(0, 0, -100, 0) }, uScan: { value: new THREE.Vector4(0, 0, -100, 0) }, uBucket: { value: new THREE.Vector4(0, 0, 3, 0) },
     uFog: { value: new THREE.Vector4(140, 1e4, 1, 0) }, uPit: { value: new THREE.Vector4(SITE.pit.x, SITE.pit.z, SITE.pit.hx, SITE.pit.hz) },
     uBoxA: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) }, uBoxB: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
     uMoteC: { value: new THREE.Vector4(0, 0, 0, 40) }, uMoteA: { value: 1 },
     uInvP: { value: new THREE.Matrix4() }, uCamW: { value: new THREE.Matrix4() }, uSkyA: { value: 1 },
+    uPlanA: { value: new THREE.Vector4(1, 0, 0, 1) }, uPlanB: { value: new THREE.Vector4(PLAN.yref, 0, 0, 0) },   // Planning surface: gain, progress, tint, fade / yref, lift (sol-plan-surf.js)
   };
 
   // ------------------------------------------------------------------ ground: edit field + dot cloud
@@ -215,18 +178,18 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
   const dig = createDig({ THREE, exc, field, camera, canvas, interactive, MSCALE, parts, clock, haul, gesture: qs.get('dig') || '',
     intro: { on: introOn, done() { try { sessionStorage.setItem(INTRO_KEY, '1'); } catch (_) { /* fine */ } } } });
 
+  // ------------------------------------------------------------------ the Planning sequence (sol-plan.js): its lines, stream and machine poses; the dot ground reads its uniforms
+  await P.step();
+  const plan = await createPlan({ THREE, scene, U, RES, PRU, TU, field, pal, low: LOW, phone: PH, P, exc, loader, roller, trucks, haul, dig });
+
   // ------------------------------------------------------------------ plan graphics (lines)
   const L = (color, width, maxSeg, opts) => { const s = lineSet(THREE, lineMaterial(THREE, RES, PRU, TU, color, { width, ...opts }), maxSeg); s.mesh.renderOrder = 4; scene.add(s.mesh); return s; };
-  // topographic map: art from the Webflow element when there is one (that element is hidden while the canvas lives, it is
-  // the source and the no-3D fallback), else the built-in contours. Strength: the element's CSS opacity (see readTopoA()).
+  // [data-sol-topo] is retired: Planning's contour lines now come from the ground itself (sol-plan.js). An old Webflow embed with that
+  // attribute is no longer read; it is only kept hidden while the canvas lives so it never draws over the scene (restored in dispose).
   const topoEl = root.querySelector('[data-sol-topo]'), topoVis = topoEl ? topoEl.style.visibility : '';
-  await P.step();
-  const contourSegs = topoFromSvg(topoEl) || await P.run(contoursGen({ step: LOW ? 1.2 : 0.8 }));
   if (topoEl) topoEl.style.visibility = 'hidden';
-  const contours = L(col(pal.accent), 1, contourSegs.length / 8);
-  await P.run((function* () { for (let i = 0, c = contourSegs, n = c.length / 8; i < n; i++) { if ((i & 2047) === 0) yield; const o = i * 8; contours.set(i, c[o], c[o + 1], c[o + 2], c[o + 3], c[o + 4], c[o + 5], c[o + 6], c[o + 6], c[o + 7]); } })());
-  contours.commit(contourSegs.length / 8);
-  const zCut = L(col(pal.cut), 1.4, 64), zFill = L(col(pal.fill), 1.4, 64), zAcc = L(col(pal.accent), 1, 220);
+  await P.step();
+  const zCut = L(col(pal.cut), 1.4, 64), zFill = L(col(pal.fill), 1.4, 64);   // the pit and pad outlines (Execution shows them faint)
   const drapeY = (x, z) => hD(x, z) + 0.12;
   function polyline(set, i, pts, closed, t0 = 0, t1 = 1, k = 1, yFn = drapeY, sub = 6) {
     const n = pts.length - (closed ? 0 : 1); let L0 = 0; const lens = [];
@@ -242,30 +205,12 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     }
     return i;
   }
-  // a dashed closed outline (0.8 m dashes), draped on the design surface
-  function dashed(set, i, pts) {
-    for (let a = 0; a < pts.length; a++) {
-      const p = pts[a], q = pts[(a + 1) % pts.length], L0 = Math.hypot(q[0] - p[0], q[1] - p[1]), n = Math.max(1, Math.round(L0 / 1.6));
-      for (let k = 0; k < n; k++) {
-        const f0 = k / n, f1 = (k + 0.5) / n, x0 = lerp(p[0], q[0], f0), z0 = lerp(p[1], q[1], f0), x1 = lerp(p[0], q[0], f1), z1 = lerp(p[1], q[1], f1);
-        set.set(i++, x0, drapeY(x0, z0), z0, x1, drapeY(x1, z1), z1, 0, 0, 0.6);
-      }
-    }
-    return i;
-  }
   const handles = (set, i, pts, s = 0.7) => { for (const [x, z] of pts) i = polyline(set, i, [[x - s, z - s], [x + s, z - s], [x + s, z + s], [x - s, z + s]], true, 0, 0, 1.6, drapeY, 1); return i; };
-  { // static plan zones: pit (cut), pad (fill), platform + road (accent), corner handles
+  { // static outlines: pit (cut), pad (fill), corner handles
     let i = polyline(zCut, 0, rectPoly(SITE.pit), true); i = handles(zCut, i, rectPoly(SITE.pit)); zCut.commit(i);
     i = polyline(zFill, 0, rectPoly(SITE.pad), true); i = handles(zFill, i, rectPoly(SITE.pad)); zFill.commit(i);
-    const R = SITE.road, ux = R.bx - R.ax, uz = R.bz - R.az, ul = Math.hypot(ux, uz), nx = -uz / ul * R.hw, nz = ux / ul * R.hw;
-    i = polyline(zAcc, 0, rectPoly(SITE.plat), true); i = handles(zAcc, i, rectPoly(SITE.plat));
-    i = polyline(zAcc, i, [[R.ax + nx, R.az + nz], [R.bx + nx, R.bz + nz]], false, 0, 1, 0.4); i = polyline(zAcc, i, [[R.ax - nx, R.az - nz], [R.bx - nx, R.bz - nz]], false, 0, 1, 0.4);
-    zAcc.commit(i); zAcc.base = i;
   }
   const foot = L(col(pal.accent), 1, 96);   // machine footprints (live)
-  // working zones (plan): where each machine's body goes. They never overlap (see SITE in sol-terrain.js).
-  const zoneL = [L(col(pal.cut), 1, 120), L(col(pal.accent), 1, 120), L(col(pal.fill), 1, 120)];
-  ZONES.forEach((z, j) => zoneL[j].commit(dashed(zoneL[j], 0, z)));
 
   // ------------------------------------------------------------------ exec graphics: live paths + data links
   const pathL = L(col(pal.accent), 1.3, 400), pathR = L(col(pal.fill), 1.3, 200), pathE = L(col(pal.cut), 1.3, 64), links = L(col(pal.accent), 1, 3, { depthTest: false });
@@ -392,7 +337,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     zA += ((J.on ? 1 : 0) - zA) * (1 - Math.exp(-dt * (J.on ? 6 : 1.5)));
     zFlash = Math.max(0, zFlash - dt * 1.6);
     if (J.on && !J.done) { fillT += dt; if (fillT > 0.2) { fillT = 0; fillDrape(); jobLines(); } }   // 5 Hz: the cut sinks smoothly enough
-    const view = Math.max(wD, wP * 0.9, wE * 0.5), dim = J.done ? 0.6 : 1;
+    const view = Math.max(wD, wE * 0.5), dim = J.done ? 0.6 : 1;
     zJob.mesh.visible = zA * view > 0.004; zJob.mat.uniforms.uOpacity.value = Math.min(1, zA * view * dim + zFlash * 0.5);
     fillM.visible = zJob.mesh.visible; fillMat.opacity = zA * view * (0.11 * dim + zFlash * 0.25);
     zDraw.mesh.visible = D.n > 0 && wD > 0.004; zDraw.mat.uniforms.uOpacity.value = wD;
@@ -404,7 +349,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
   const LOOK = ['fogD', 'siteR', 'siteW', 'minS', 'sizeK', 'near', 'moteA', 'skyA', 'moteW', 'maxPx'];
   const pose = () => ({ tx: 0, ty: 0, tz: 0, yaw: 0, pitch: 0, dist: 50, fov: 30, sy: 0, fogD: 140, siteR: 1e4, siteW: 1, minS: 4, sizeK: 0.3, near: 2, moteA: 1, skyA: 1, moteW: 40, maxPx: 7 });
   const SHOT = {
-    0: { pitch: 80 * DEG, fov: 14, fogD: 1e5, siteR: 62, siteW: 24, minS: 4.6, sizeK: 0.4, near: 0, moteA: 0, skyA: 0.15, moteW: 80, maxPx: 3.2 },
+    0: { pitch: 52 * DEG, fov: 22, fogD: 1e5, siteR: 110, siteW: 30, minS: 6, sizeK: 0.6, near: 0, moteA: 0, skyA: 0.1, moteW: 80, maxPx: 5 },   // Planning (the sequence's own camera, see planShots)
     1: { pitch: 33 * DEG, fov: 40, fogD: 170, siteR: 1e4, siteW: 1, minS: 3.6, sizeK: 0.3, near: 2.2, moteA: 1, skyA: 1, moteW: 44, maxPx: 6 },
     2: { pitch: 39 * DEG, fov: 30, fogD: 290, siteR: 1e4, siteW: 1, minS: 4.2, sizeK: 0.42, near: 0, moteA: 0.55, skyA: 0.85, moteW: 120, maxPx: 3.6 },
   };
@@ -413,9 +358,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     // phones (PH): own shots for a ~390 x 400 box. dig: tighter lens and air, the camera follows the bucket by `follow` (0 home, 1 on the tip);
     // exec: a slow pan between the excavator + dozer and the dozer + roller (hold `hold` s at each end, `move` s between), `execK` air on both
     ph: { digFov: 34, digPitch: 31 * DEG, digK: 0.9, follow: 0.4, execFov: 26, execYaw: 0.95, execK: 1.0, armEnd: 0.45, brStart: 0.4, hold: 7, move: 5 } };
-  const keyPlan = [], keyExec = [], keyDig = [];
-  for (const P of [SITE.pit, SITE.pad, SITE.plat]) for (const [x, z] of rectPoly({ ...P, hx: P.hx + P.ws * 0.6, hz: P.hz + P.ws * 0.6 })) keyPlan.push(new THREE.Vector3(x, hD(x, z), z));
-  for (const Zn of ZONES) for (const [x, z] of Zn) keyPlan.push(new THREE.Vector3(x, hD(x, z), z));   // the machine zones too
+  const keyExec = [], keyDig = [];
   // exec frames the machines at work
   const excM = [0, 1, 2, 3, 4, 5].map(k => [SITE.E.x + Math.cos(k * 1.047) * 7, SITE.E.z + Math.sin(k * 1.047) * 7]);
   // the excavator (its swing, not the whole pit), a truck on the tip head and its pile, the dozer's zone, the compactor's zone
@@ -423,7 +366,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
   for (const [x, z] of [...excM, ...tipM, [SITE.tipPile.x, SITE.tipPile.z], ...ZONES[1], ...ZONES[2]]) keyExec.push(new THREE.Vector3(x, hD(x, z), z), new THREE.Vector3(x, hD(x, z) + 4, z));
   keyExec.push(new THREE.Vector3(SITE.E.x, hD(SITE.E.x, SITE.E.z) + 10, SITE.E.z));   // the excavator's boom stands up to ~9.5 m
   const mid = K => { let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const v of K) { x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); z0 = Math.min(z0, v.z); z1 = Math.max(z1, v.z); } return { x: (x0 + x1) / 2, z: (z0 + z1) / 2 }; };
-  const planC = mid(keyPlan), execC = mid(keyExec);
+  const execC = mid(keyExec);
   { const E = SITE.E;
     for (let a = 0; a < 12; a++) { const s = a / 12 * Math.PI * 2; keyDig.push(new THREE.Vector3(E.x + Math.cos(s) * 3.6, hF(E.x, E.z) + (a % 2 ? 5.2 : 0), E.z + Math.sin(s) * 3.6)); }
     for (const sw of [-0.5, 0, 0.5]) for (const r of [5, 11]) { const x = E.x + Math.cos(E.yaw + sw) * r, z = E.z - Math.sin(E.yaw + sw) * r; keyDig.push(new THREE.Vector3(x, hD(x, z), z)); }
@@ -462,14 +405,30 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     return c;
   }
   const base = { 0: null, 1: null, 2: null };
+  let planA = null;
+  // key points of the plan shots: the site boundary corners flat (A), and a grid over it at the displayed heights with the machines' reach on top (B)
+  const planKeyA = [], planKeyB = [];
+  { const x0 = PLAN.bx - PLAN.bhx, x1 = PLAN.bx + PLAN.bhx, z0 = PLAN.bz - PLAN.bhz, z1 = PLAN.bz + PLAN.bhz;
+    for (const [x, z] of [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]) planKeyA.push(new THREE.Vector3(x, PLAN.yref, z));
+    for (let j = 0; j <= 6; j++) for (let i = 0; i <= 8; i++) {
+      const x = x0 + (x1 - x0) * i / 8, z = z0 + (z1 - z0) * j / 6;
+      for (const h of [hF(x, z), hD(x, z)]) planKeyB.push(new THREE.Vector3(x, PLAN.yref + (h - PLAN.yref) * PLAN.K, z));
+    }
+    planKeyB.push(new THREE.Vector3(2, hF(2, 6) + 10, 6)); }   // the excavator's boom stands up to ~10 m
   let base2B = null, panT = 0, lastExec = false;
   function refit() {
     const asp = cw / ch;
-    // plan: north up on wide hosts, turned a quarter on tall ones so the long axis runs down the screen
-    const yaws = asp < 0.95 ? [-Math.PI / 2 + 0.06, 0.06] : [0.06, -Math.PI / 2 + 0.06];
+    // plan: A the drawing (straight down, north up on wide hosts, turned a quarter on tall ones so the long axis runs down the screen) and
+    // B the 3D shot (a three-quarter look; the slow orbit swings it on by up to .3 rad, so B is fitted at both ends). Both frame the site boundary
+    // at the heights they show (the relief is drawn larger by PLAN.K) inside the safe insets.
+    { const yaws = asp < 0.95 ? [-Math.PI / 2 + 0.06, 0.06] : [0.06, -Math.PI / 2 + 0.06];
+      let bestA = null;
+      for (const yaw of yaws) { const c = fit(Object.assign(pose(), SHOT[0], { pitch: Math.PI / 2, fov: 14, tx: PLAN.bx, ty: PLAN.yref, tz: PLAN.bz, yaw, dist: 400 }), planKeyA); if (!bestA || c.dist < bestA.dist * 0.97) bestA = c; }
+      planA = bestA;
+      const yB = bestA.yaw - 0.3; let bestB = null;
+      for (const orb of [0, 0.3]) { const c = fit(Object.assign(pose(), SHOT[0], { tx: PLAN.bx, ty: PLAN.yref, tz: PLAN.bz, yaw: yB + orb, dist: 200 }), planKeyB); if (!bestB || c.dist > bestB.dist) bestB = c; }
+      bestB.yaw = yB; base[0] = bestB; }
     let best = null;
-    for (const yaw of yaws) { const c = fit(Object.assign(pose(), SHOT[0], { tx: planC.x, ty: 0, tz: planC.z, yaw, dist: 300 }), keyPlan); if (!best || c.dist < best.dist * 0.97) best = c; }
-    base[0] = best;
     // exec: across the line the jobs lie on (dig -> tip -> pad), so all of them spread out.
     // Tall hosts look along that diagonal instead, so it runs up the screen.
     best = null;
@@ -510,6 +469,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     return out;
   }
   function target(m, dt) {
+    if (m === 0) return planCam(plan.st, planA, base[0], live[0]);   // Planning: the sequence's own camera (drawing -> 3D plan shot -> slow orbit)
     const o = Object.assign(live[m], base[m]);
     if (m === 1) {
       const T = dig.telemetry(tel);
@@ -563,7 +523,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
   // ------------------------------------------------------------------ per frame
   const tel = { swing: 0, reach: 0, grade: 0, load: 0, auto: true, ground: 0 };
   const v3 = new THREE.Vector3(), v4 = new THREE.Vector3(), pin = new THREE.Vector3(), bend = new THREE.Vector3();
-  let planT = 0, scanT = 3, lastPlanVis = false, hintA = 0, hintP = -1, viewT = 0, viewOK = true;
+  let scanT = 3, wasFrozen = false, planOn = false, hintA = 0, hintP = -1, viewT = 0, viewOK = true;
   const HINT_PULSE = 1.2, HINT_PULSES = 2;   // the first hint breathes twice (1.2 s each), then holds steady
   const tipXY = [0, 0], tipXY2 = [0, 0], ANCH = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], PHS = [0, 0, 0];
   const LAB = [tagWords.dig, tagWords.haul, tagWords.grade], TCOL = [pal.cut, pal.accent, pal.fill];
@@ -575,7 +535,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     mbox: [new Float32Array(4), new Float32Array(4), new Float32Array(4)],
     // the zone being drawn (corners on screen, snap, cursor) and the closed zone's tag (what it has dug)
     zone: { n: 0, pts: new Float32Array(dig.MAXV * 2), ok: new Uint8Array(dig.MAXV), snap: false, hov: false, h: [0, 0], pulse: 0 },
-    zoneTag: { a: 0, p: [0, 0], label: words.zone, value: '', k: 0 }, hintSub: '', hintPulse: 0, hov: { a: 0, p: [0, 0], ok: true, soft: false, r: 12 },
+    zoneTag: { a: 0, p: [0, 0], label: words.zone, value: '', k: 0 }, hintSub: '', hintPulse: 0, plan: { sheet: 0, title: words.planSheet.toUpperCase(), sub: words.planSub, target: { a: 0, p: [0, 0], label: words.planTarget.toUpperCase() }, zones: null }, hov: { a: 0, p: [0, 0], ok: true, soft: false, r: 12 },
     cur: { a: 0, ok: false, p: [0, 0], pa: 99 } };   // the intro's cursor sprite (screen point, alpha, seconds since a press)
   const MRK_R = 1.6, pp = [0, 0], EXC_BOX = { hx: 3, hz: 3, off: 0 };
   // project the click markers and the ghost path (no allocation: straight into the preallocated arrays)
@@ -642,8 +602,27 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     if (!project(q.x, q.y + 0.6, q.z, pp)) return;
     out[0] = Math.min(out[0], pp[0] - 14); out[1] = Math.min(out[1], pp[1] - 14); out[2] = Math.max(out[2], pp[0] + 14); out[3] = Math.max(out[3], pp[1] + 14);
   }
-  const zoneVals = { cut: 0, fill: 0 }; let zoneAcc = 1, tagAcc = 1;
+  let tagAcc = 1;
   const project = (x, y, z, out) => { v3.set(x, y, z).project(camera); out[0] = (v3.x + 1) / 2 * cw; out[1] = (1 - v3.y) / 2 * ch; return v3.z < 1; };
+  // Planning's HUD state (sol-hud.js plan layer): sheet border + title, the target-grade label on a corner of the target pad, the cut and fill labels
+  // on the biggest cut and fill (their volumes), all inside the safe band. No allocation: strings change only when a volume does.
+  const PLH = hudState.plan, PLZ = hudState.zones, PADPT = rectPoly(SITE.pad)[0];
+  for (let j = 0; j < 2; j++) Object.assign(PLZ[j], { a: 0, p: [0, 0], label: (j ? words.fill : words.cut).toUpperCase(), value: '', color: j ? pal.fill : pal.cut });
+  PLH.zones = PLZ;
+  let lastCut = -1, lastFill = -1;
+  function planHud() {
+    const S = plan.st, f = S.fade, V = plan.vol, lo = SAFE.top * ch + 18, hi = (1 - SAFE.bottom) * ch - 14;
+    PLH.sheet = S.sheet * f;
+    const T = PLH.target, ty = PLAN.yref + (hD(PADPT[0], PADPT[1]) - PLAN.yref) * S.gain;
+    T.a = S.target * f > 0.01 && project(PADPT[0], ty + 0.1, PADPT[1], T.p) && T.p[1] > lo && T.p[1] < hi ? S.target * f : 0;
+    const on = plan.prepped && S.labels * f > 0.01;
+    const Zc = PLZ[0], Zf = PLZ[1];
+    Zc.a = on && project(V.cx, plan.dispAt(V.cx, V.cz) + 0.6, V.cz, Zc.p) ? S.labels * f : 0;
+    Zf.a = on && project(V.fx, plan.dispAt(V.fx, V.fz) + 0.6, V.fz, Zf.p) ? S.labels * f : 0;
+    for (let j = 0; j < 2; j++) { const Z = PLZ[j]; Z.p[0] = Math.max(48, Math.min(cw - 48, Z.p[0])); Z.p[1] = Math.max(lo, Math.min(hi - 18, Z.p[1])); }
+    const c = Math.round(V.cut), fl = Math.round(V.fill);
+    if (c !== lastCut) { lastCut = c; Zc.value = c + ' m³'; } if (fl !== lastFill) { lastFill = fl; Zf.value = fl + ' m³'; }
+  }
   function setBox(k, x, z, yaw, hx, hz, h, s) { U.uBoxA.value[k].set(x, z, Math.cos(yaw), Math.sin(yaw)); U.uBoxB.value[k].set(hx, hz, h, s); }
   const CORN = [-1, -1, 1, -1, 1, 1, -1, 1], RX = new Float32Array(4), RZ = new Float32Array(4);
   function rectFoot(set, i, x, z, yaw, hx, hz) {   // no allocation: four draped edges straight into the line set
@@ -661,25 +640,36 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     if (fl) { k = clamp01((clockT - fl.t0) / FLIGHT); if (k >= 1) { fl = null; wFrom.copy(wTo); } }
     // a fresh flight eases in and out; a retarget leaves at a moderate speed (Hermite, start slope 1.2) so the move never stops
     const ek = fl && fl.re ? (k * k * k - 2 * k * k + k) * 1.2 + (3 - 2 * k) * k * k : easeIO(k);
-    const tp = camOv ? Object.assign(live[mode], base[mode], camOv) : target(mode, dt);   // camOv: QA close-ups only
-    if (fl) blendPose(cam, from, tp, ek, fl.arc); else Object.assign(cam, tp);
     wG.lerpVectors(wFrom, wTo, ek);
     const wP = wG.x, wD = wG.y, wE = wG.z;
+    // Planning: while it is up (the flight past its half way) the world holds still, so the ground is a pure function of the sequence time
+    // (sol-plan.js). The sequence clock runs from that moment (setMode(0) reset it); leaving hands the world back where it stood.
+    const frozen = mode === 0 && wP >= 0.5;
+    if (frozen !== wasFrozen) { wasFrozen = frozen; if (frozen) plan.freeze(); else plan.release(); }
+    if (frozen) plan.tick(dt);
+
+    const tp = camOv ? Object.assign(live[mode], base[mode], camOv) : target(mode, dt);   // camOv: QA close-ups only
+    if (fl) blendPose(cam, from, tp, ek, fl.arc); else Object.assign(cam, tp);
     aim(camera, cam);
 
-    // the world runs in every view
+    // the world runs in every view (but Planning)
     // the intro waits for the section to be properly in view (half of the stage on screen), checked at 4 Hz while it waits
     if (dig.intro.on && dig.intro.ctl) { viewT -= dt; if (viewT <= 0) { viewT = 0.25; const r = host.getBoundingClientRect(), vh = innerHeight || 1; viewOK = Math.min(r.bottom, vh) - Math.max(r.top, 0) > 0.5 * Math.min(r.height, vh); } }
     dig.setArmed(mode === 1 && !fl, viewOK);
-    dig.update(dt, clockT);
-    crew.update(dt, clockT);
-    haul.update(dt, clockT);
+    if (!frozen) { dig.update(dt, clockT); crew.update(dt, clockT); haul.update(dt, clockT); }
     field.upload(dt, renderer);
     parts.flush();
 
-    // machines right in front of the lens fade out (the chase cam looks across the haul road)
-    { const dE = camera.position.distanceTo(exc.root.position), fade = m => m.setOpacity(lerp(1, clamp01((camera.position.distanceTo(m.root.position) - dE * 0.9) / (dE * 0.35)), wD));
-      fade(loader); fade(roller); for (const t of trucks) fade(t); }
+    // machines right in front of the lens fade out (the chase cam looks across the haul road); Planning swaps them for its own poses on the same
+    // machines (past a flight's half way the plan owns their opacity, see plan.apply). All through the plan's cache: setOpacity walks every material.
+    if (wP < 0.5) {
+      const dE = camera.position.distanceTo(exc.root.position), liveL = clamp01(1 - (wP - 0.1) / 0.4);
+      plan.setOp(0, liveL);
+      plan.setOp(1, lerp(1, clamp01((camera.position.distanceTo(loader.root.position) - dE * 0.9) / (dE * 0.35)), wD) * liveL);
+      plan.setOp(2, lerp(1, clamp01((camera.position.distanceTo(roller.root.position) - dE * 0.9) / (dE * 0.35)), wD) * liveL);
+      plan.setOp(3, lerp(1, clamp01((camera.position.distanceTo(trucks[0].root.position) - dE * 0.9) / (dE * 0.35)), wD) * liveL);
+      plan.setOp(4, lerp(1, clamp01((camera.position.distanceTo(trucks[1].root.position) - dE * 0.9) / (dE * 0.35)), wD) * liveL);
+    }
 
     // dots: look + transition pulse + idle scan + heat patch
     U.uCamP.value.copy(camera.position);
@@ -689,12 +679,8 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     if (fl) { U.uWA.value.copy(wFrom); U.uWB.value.copy(wTo); U.uPulse.value.set(fl.cx, fl.cz, ek * fl.R, Math.sin(Math.PI * k) * 0.9); }
     else { U.uWA.value.copy(wTo); U.uWB.value.copy(wTo); U.uPulse.value.set(0, 0, -100, 0); }
     scanT += dt; const sk = scanT / 4.2;
-    if (sk < 1 && !fl) U.uScan.value.set(cam.tx, cam.tz, sk * (mode === 1 ? 60 : 110), (1 - sk) * (mode === 0 ? 0.35 : 0.55)); else U.uScan.value.w = 0;
+    if (sk < 1 && !fl) U.uScan.value.set(cam.tx, cam.tz, sk * (mode === 1 ? 60 : 110), (1 - sk) * (mode === 0 ? 0 : 0.55)); else U.uScan.value.w = 0;
     if (scanT > 8.5) scanT = 0;
-    // planning: morph existing -> design and back, slowly; contours draw on when the view arrives
-    if (mode === 0 && !lastPlanVis) planT = 0; lastPlanVis = mode === 0; planT += dt;
-    const tri = 1 - Math.abs(((planT / 18) % 1) * 2 - 1);
-    U.uMorph.value = mode === 0 ? 0.15 + 0.85 * clamp01((tri - 0.12) / 0.5) : U.uMorph.value * Math.exp(-dt * 2);
     const tip = dig.tip, near = 1 - clamp01((tel.ground - 1.2) / 3);
     U.uBucket.value.set(tip.x, tip.z, 3.4, wD * (0.35 + 0.65 * near));
 
@@ -713,14 +699,12 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
       }
     }
 
-    // plan graphics
-    const pv = clamp01((wP - 0.25) / 0.75), zv = Math.max(pv, clamp01((wE - 0.3) / 0.7) * 0.4);   // zones: full in plan, faint in exec
-    contours.mat.uniforms.uOpacity.value = topoA * pv; contours.mat.uniforms.uReveal.value = mode === 0 ? clamp01((planT - 0.2) / 2.2) * 1.08 : 1.08;
-    for (const z of [zCut, zFill]) z.mat.uniforms.uOpacity.value = 0.95 * zv;
-    zAcc.mat.uniforms.uOpacity.value = 0.6 * pv;   // platform + road: plan only (in exec it would sit up by the heading)
-    contours.mesh.visible = pv > 0.004; zCut.mesh.visible = zFill.mesh.visible = zAcc.mesh.visible = zv > 0.004;
-    for (const z of zoneL) { z.mesh.visible = pv > 0.004; z.mat.uniforms.uOpacity.value = 0.75 * pv; }
-    foot.mesh.visible = pv > 0.004 || wE > 0.004; foot.mat.uniforms.uOpacity.value = 0.7 * Math.max(pv, wE * 0.6);
+    // plan graphics: the sequence's own lines, stream and machines (sol-plan.js; it runs while any of the plan's weight is on, one more frame to hide)
+    if (wP > 0.004 || planOn) { planOn = wP > 0.004; plan.apply(wP, clamp01((wP - 0.5) / 0.4)); }
+    const zv = clamp01((wE - 0.3) / 0.7) * 0.4;   // the pit and pad outlines: faint in Execution (Planning draws its own target outlines)
+    zCut.mat.uniforms.uOpacity.value = 0.95 * zv; zFill.mat.uniforms.uOpacity.value = 0.95 * zv;
+    zCut.mesh.visible = zFill.mesh.visible = zv > 0.004;
+    foot.mesh.visible = wE > 0.004; foot.mat.uniforms.uOpacity.value = 0.7 * wE * 0.6;
     if (foot.mesh.visible) {
       const E = dig.body, sw = tel.swing * DEG, F = SITE.FOOT; let i = 0;
       i = rectFoot(foot, i, E.x, E.z, E.yaw, F.dig.hx, F.dig.hz); i = rectFoot(foot, i, E.x, E.z, E.yaw + sw, F.house.hx, F.house.hz);
@@ -775,7 +759,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     // the readout (Autopilot / Manual + telemetry) is always on in the dig view too; only its values change (sol-hud.js)
     if (hudState.wDig > 0.01) { digMarks(dt); zoneHud(); }
     else hudState.zone.n = 0;
-    if (!PH && (hudState.wDig > 0.01 || hudState.wPlan > 0.01)) zoneTag(dt); else hudState.zoneTag.a = 0;   // phones: no zone tag (it sat on the machine and the cut / fill labels)
+    if (!PH && hudState.wDig > 0.01) zoneTag(dt); else hudState.zoneTag.a = 0;   // phones: no zone tag (it sat on the machine and the cut / fill labels)
     if (hudState.wExec > 0.01 && hudState.anchors) {
       const A = hudState.anchors;
       for (let j = 0; j < 3; j++) { const T = hudState.tags[j]; T.p = T.p || [0, 0]; T.a = project(A[j][0], A[j][1], A[j][2], T.p) && (!PH || (T.p[0] > 8 && T.p[0] < cw - 8 && T.p[1] > 8 && T.p[1] < ch - 8)) ? 1 : 0; T.label = LAB[j]; T.color = TCOL[j]; }
@@ -788,18 +772,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
         T[0].value = Math.round(tel.load * 100) + '%'; T[1].value = (Math.abs(crew.L.speed) * 3.6).toFixed(1) + ' km/h'; T[2].value = (crew.R.speed * 3.6).toFixed(1) + ' km/h';
       }
     }
-    if (hudState.wPlan > 0.01) {
-      zoneAcc += dt;
-      if (zoneAcc > 0.5) { zoneAcc = 0; zoneVals.cut = avgDiff(SITE.pit, 1); zoneVals.fill = avgDiff(SITE.pad, -1); }
-      const Z = hudState.zones; Z[0].p = Z[0].p || [0, 0]; Z[1].p = Z[1].p || [0, 0];
-      Z[0].a = project(SITE.pit.x, hD(SITE.pit.x, SITE.pit.z), SITE.pit.z, Z[0].p) ? 1 : 0; Z[0].label = words.cut; Z[0].value = zoneVals.cut.toFixed(2) + ' m'; Z[0].color = pal.cut;
-      Z[1].a = project(SITE.pad.x, hD(SITE.pad.x, SITE.pad.z), SITE.pad.z, Z[1].p) ? 1 : 0; Z[1].label = words.fill; Z[1].value = zoneVals.fill.toFixed(2) + ' m'; Z[1].color = pal.fill;
-      if (PH) for (let j = 0; j < 2; j++) {   // phones: the two lines sit just above the zone's outline (not on the machine inside it), inside the safe band
-        const P = j ? SITE.pad : SITE.pit; let top = 1e9, cx = 0;
-        for (const [x, z] of rectPoly(P)) { project(x, hD(x, z), z, pp); top = Math.min(top, pp[1]); cx += pp[0] / 4; }
-        Z[j].p[0] = Math.max(40, Math.min(cw - 40, cx)); Z[j].p[1] = Math.max(SAFE.top * ch + 16, top - 24);
-      }
-    }
+    if (hudState.wPlan > 0.01) planHud();
     // phones: the HUD redraws at 30 Hz at most (a 2D canvas of 780 x 800 px is re-composited over the 3D every time); a 30 Hz page draws every frame
     hudAcc += dt;
     if (!PH || hudAcc >= 1 / 36) { hudAcc = 0; hud.draw(hudState); }
@@ -810,16 +783,6 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     mote.visible = cam.moteA > 0.01 && gov.motes;
     governor(dt);
   }
-  // mean remaining cut (sign 1) or fill (sign -1) over a zone, m
-  function avgDiff(P, sign) {
-    let s = 0, n = 0; const c = Math.cos(P.rot), si = Math.sin(P.rot);
-    for (let a = -1; a <= 1.001; a += 0.25) for (let b = -1; b <= 1.001; b += 0.25) {
-      const lx = a * P.hx * 0.85, lz = b * P.hz * 0.85, x = P.x + lx * c + lz * si, z = P.z - lx * si + lz * c;
-      s += Math.max(0, sign * (field.ground(x, z) - hD(x, z))); n++;
-    }
-    return s / n;
-  }
-
   // ------------------------------------------------------------------ adaptive quality (frame time -> DPR, dots, bloom, motes)
   // levels: 3 full, 2 lower DPR, 1 DPR 1 + 70% dots, 0 DPR .85 + 50% dots + no motes + no bloom
   // Phones (PH) have their own ladder: 2 = pixel ratio 1.5 (reached after 6 s of clean 60 fps from the start at 1), 1 = 1, 0 = .75 + half the dots + no motes + no bloom. A step up that fails inside
@@ -860,12 +823,8 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     hud.resize(alloc ? cw : 1, alloc ? ch : 1, window.devicePixelRatio || 1);
   }
   function edges() { post.P.edge.set(0.07, Math.max(0.08, SAFE.top * 0.8), Math.max(0.08, SAFE.bottom * 0.45), 0); }
-  // contour strength: the [data-sol-topo] element's computed opacity (a Fountwind opacity class in the Designer, so it can
-  // change per breakpoint), else TOPO_A. Read on every resize, never per frame.
-  let topoA = TOPO_A;
-  function readTopoA() { const v = topoEl ? parseFloat(getComputedStyle(topoEl).opacity) : NaN; topoA = Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : TOPO_A; }
   function resize() {
-    edges(); readTopoA();
+    edges();
     cw = Math.max(1, host.clientWidth); ch = Math.max(1, host.clientHeight);
     camera.aspect = cw / ch; setBuf(); refit();
   }
@@ -951,6 +910,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     setMode(i, instant = false) {
       i = Math.max(0, Math.min(2, i | 0));
       if (i === mode && !instant && !fl) return;
+      if (i === 0 && mode !== 0) plan.enter();   // entering Planning: the sequence starts over (its camera is a function of t, so the flight aims at the first shot)
       if (instant) { mode = i; fl = null; modeVec(i, wFrom); wTo.copy(wFrom); Object.assign(cam, target(i, 0)); return; }
       const re = !!fl;
       Object.assign(from, cam);
@@ -1024,7 +984,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     },
     // QA: camera pose (position + forward), the dig, the crew and the field
     camState() { camera.getWorldDirection(v4); return { p: camera.position.toArray(), d: v4.toArray(), fov: camera.fov }; },
-    qa: { dig, crew, haul, trucks, field, SAFE, base, gov, hudState, hud, renderer, project, SHOT, TUNE, U, ZONES, exc, loader, roller, camera, refit() { refit(); }, govTick(dt) { gov.real = true; clockT += dt; governor(dt); },
+    qa: { plan, dig, crew, haul, trucks, field, SAFE, base, gov, hudState, hud, renderer, project, SHOT, TUNE, U, ZONES, exc, loader, roller, camera, refit() { refit(); }, govTick(dt) { gov.real = true; clockT += dt; governor(dt); },
       get shroud() { return shroud; }, loadShroud: () => { shroudQ = true; return loadShroud(); }, camHold(o) { camOv = o || null; },
       setLevel(l) { gov.level = l; applyLevel(); },
       // dots the vertex shader works on in this view: submitted, inside the (margin 1.75) cull box. CPU estimate with the existing height only
@@ -1037,7 +997,8 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
       dig.dispose(); hud.dispose(); post.dispose(); field.dispose();
       scene.traverse(o => { if (o.geometry) o.geometry.dispose(); });
       mote.material.dispose(); parts.pts.material.dispose();
-      for (const s of [contours, zCut, zFill, zAcc, foot, pathL, pathR, pathE, links, zDraw, zJob, ...zoneL]) s.mat.dispose();
+      plan.dispose();
+      for (const s of [zCut, zFill, foot, pathL, pathR, pathE, links, zDraw, zJob]) s.mat.dispose();
       fillMat.dispose();
       dotMat.dispose(); sky.geometry.dispose(); sky.material.dispose();
       haul.dispose(); for (const m of [exc, loader, roller, ...trucks]) m.dispose();
