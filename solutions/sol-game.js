@@ -50,7 +50,7 @@ const PIN_X = 0.95, PIN_Y = 2.11, BL = 5.7, SL = 2.9, TX = 1.38, TY = -1.25;
 // cut depth. With the teeth at cut depth in the pit (tip 0.4 m under the turret's root plane, model) the tip runs from r 10.5 to 6.7 m
 // (world, from the turret) with the boom at 15 to 12 degrees, so the machine parks 2.5 to 3 m further back than the old tucked stroke
 // (stick 14 to 29 degrees PAST vertical, r 7.0 to 5.2). A bite is any ground on the bearing between those radii.
-const T2A = -50 * Math.PI / 180, T2B = -91 * Math.PI / 180, TD = 5.2, LIFT = 1.1, TDZ = 3.6, ZFILL = 0.5;   // TDZ, ZFILL: a visitor's zone bite is a quicker stroke and fills faster (the zone is dug in many bites; the dig time stays what it was)   // stick angle (turret plane) at the start and end of the fill; stroke time s
+const T2A = -50 * Math.PI / 180, T2B = -91 * Math.PI / 180, TD = 5.2, LIFT = 1.1, TDZ = 3.0, ZFILL = 0.6;   // TDZ, ZFILL: a visitor's zone bite is a quicker stroke and fills faster (the zone is dug in many bites; the dig time stays what it was)   // stick angle (turret plane) at the start and end of the fill; stroke time s
 const RMIN = 5, RMAX = 11.2, RWORK = 8.8;   // reach band for a target from the turret, and how far from a target it parks, m
 const D2 = Math.PI / 180;
 // travel (CAT 336 class at this scale): top speed m/s, acceleration m/s2, turn rate on the spot rad/s and its acceleration
@@ -488,7 +488,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
   // lowest point of the bucket under the hinge at world angle pe (m)
   function lowH(pe) { const c = Math.cos(pe), s = Math.sin(pe); let m = 1e9; for (const [bx, by] of BKP) m = Math.min(m, (bx * s + by * c) * MS); return m; }
   // the drop point for this pass: along the body from near the tail, spread over the passes, in reach
-  const drop = { x: 0, z: 0, r: 0, sw: 0 };
+  const drop = { x: 0, z: 0, r: 0, sw: 0 }, dumpH = { r: 0, y: 0 };
   // side-cast: where a full bucket goes when no truck comes for HOLD_CAST s. Away from the bay, off any truck, out of the zone
   const cast = { sw: 0, r: 7.6, on: false };
   function castSpot() {
@@ -496,7 +496,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     const B = site.bay, b0 = B ? wrap(Math.atan2(-(B.bz - body.z), B.bx - body.x) - body.yaw) : 0;
     for (const d of [Math.PI, 2.3, -2.3, 1.7, -1.7]) {
       const sw = wrap(b0 + d); along(sw, cast.r, tmp);
-      if (anyArc(sw, 0.5) || inJob(tmp.x, tmp.z) || (haul && haul.near(tmp.x, tmp.z, 4)) || reachable(tmp)) continue;
+      if (anyArc(sw, 0.5) || inJob(tmp.x, tmp.z) || (haul && haul.near(tmp.x, tmp.z, 5.5)) || reachable(tmp)) continue;
       cast.sw = sw; return true;
     }
     return false;
@@ -513,8 +513,8 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
   // how high the hinge has to be for the open bucket to clear the load (and the rails) by CLR
   const TL = Math.hypot(TX, TY) * MS;   // hinge to teeth, m: the bucket hangs this far under the hinge when it opens through vertical
   const hingeOver = (top, r = 9) => {   // the hinge height that keeps the whole bucket CLR over top while it turns from carry to open (its lowest point under the hinge, any angle on the way)
-    const a = ARM.a1 + ARM.a2; let m = 0;
-    for (let k = 0; k <= 6; k++) m = Math.min(m, lowH(a + A3C + (A3D - A3C) * k / 6));
+    let m = 0;   // (both for the angle the arm is at and the one it is heading for: the stick reaches out on the way)
+    for (const a of [ARM.a1 + ARM.a2, TA.a1 + TA.a2]) for (let k = 0; k <= 6; k++) m = Math.min(m, lowH(a + A3C + (A3D - A3C) * k / 6));
     return top + CLR + 0.1 - m - tiltK * r;
   };
   // travel: turn on the spot (the tracks counter-rotate) toward the goal, then drive, steering by track speed on the way; a final
@@ -692,7 +692,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
       }
       case 'dump': {   // open over the body as the swing comes to rest: the load leaves as it stops
         if (haul && haul.ready && !cast.on) { const top = Math.max(bayArc().top, bedI.floor + haul.heapTop(haul.ready)); tg.sw = drop.sw; hingeRel(drop.r - 0.35, hingeOver(top, drop.r), A3D); if (load > 0.001 && hinge.ty - hinge.y > 0.3) hingeRel(drop.r - 0.35, hingeOver(top, drop.r), Math.min(ARM.a3, A3C + 0.3)); }   // (the bucket opens once the hinge is up: opening swings the teeth down through the rails)
-        else tg.ph = ARM.a1 + ARM.a2 + A3D;
+        else { if (stepT <= dt * 1.5) { dumpH.r = hinge.r; dumpH.y = hinge.y; } hingeRel(dumpH.r, dumpH.y, A3D); }   // (a side cast: the hinge holds where it is, the bucket opens around it)
         if ((load <= 0.001 && stepT > 0.7 && (cast.on || ARM.a3 > A3D - 0.12)) || stepT > 4.5) go('back');   // (the bucket is open all the way before it goes back)
         break;
       }
@@ -751,7 +751,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     let f = Math.max(bucketFloor(cur.sw, cur.r, ARM.pe, bite), bucketFloor(swA, rA, ARM.pe, bite), bucketFloor(cur.sw, cur.r, peA, bite), bucketFloor(tg.sw, tg.r, tg.ph, bite && step !== 'curl'));
     // the boom does not lower while the bucket is at its floor here (the cylinders are not synchronised: a stick pulled in fast would
     // otherwise dip the bucket into the ground on the way to a tucked pose); the stick and the curl go on, the boom follows once clear
-    lowLock = bite ? 1 : clamp((cur.y + Math.min(0, vel.y) * 0.55 - Math.max(bucketFloor(cur.sw, cur.r, ARM.pe, bite), bucketFloor(swA, rA, ARM.pe, bite)) - 0.1) / 0.6, 0, 1);   // (1 = free, 0 = held: the boom's lowering eases off as the bucket nears its floor)
+    lowLock += ((bite ? 1 : clamp((cur.y + Math.min(0, vel.y) * 0.55 - Math.max(bucketFloor(cur.sw, cur.r, ARM.pe, bite), bucketFloor(swA, rA, ARM.pe, bite)) - 0.1) / 0.6, 0, 1)) - lowLock) * Math.min(1, dt / 0.2);   // (1 = free, 0 = held: the boom's lowering eases off as the bucket nears its floor; filtered, or the loop through the speed chatters frame to frame)
     // a truck: over its bearing (and out as far as it is), the bucket's lowest point stays CLR over its top
     for (const S of trucksArcs()) {
       if (!S.on) continue;
