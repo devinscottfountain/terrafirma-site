@@ -512,7 +512,11 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
   }
   // how high the hinge has to be for the open bucket to clear the load (and the rails) by CLR
   const TL = Math.hypot(TX, TY) * MS;   // hinge to teeth, m: the bucket hangs this far under the hinge when it opens through vertical
-  const hingeOver = (top, r = 9) => top + CLR + 0.25 + TL - tiltK * r;   // (minus the tilt of the body: on a slope the arm reaches lower or higher than the model says)
+  const hingeOver = (top, r = 9) => {   // the hinge height that keeps the whole bucket CLR over top while it turns from carry to open (its lowest point under the hinge, any angle on the way)
+    const a = ARM.a1 + ARM.a2; let m = 0;
+    for (let k = 0; k <= 6; k++) m = Math.min(m, lowH(a + A3C + (A3D - A3C) * k / 6));
+    return top + CLR + 0.1 - m - tiltK * r;
+  };
   // travel: turn on the spot (the tracks counter-rotate) toward the goal, then drive, steering by track speed on the way; a final
   // heading turns it on the spot again. Speeds and turn rates ramp. Returns true on arrival.
   function travel(dt) {
@@ -736,7 +740,9 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     return f;
   }
   function lowest(pe) { const c = Math.cos(pe), s = Math.sin(pe); let m = 1e9; for (const [bx, by] of BKP) m = Math.min(m, ((bx - TX) * s + (by - TY) * c) * MS); return m; }
-  let lowLock = false, lastF = 0, tiltK = 0;
+  let lowLock = 1, lastF = 0, tiltK = 0;
+  // lowest point of the bucket (under the tip) anywhere on the turn from angle p0 to p1: the opening bucket swings through angles in between
+  function lowestTurn(p0, p1) { let m = 1e9; for (let k = 0; k <= 4; k++) m = Math.min(m, lowest(p0 + (p1 - p0) * k * 0.25)); return m; }
   function guard(dt) {
     tiltK += ((cur.r > 1 ? (tip.y - cur.y) / cur.r : 0) - tiltK) * Math.min(1, dt / 0.4);   // (the real tip of the last frame against the model's: the tilt of the body)
     const bite = step === 'lower' || step === 'drag' || step === 'curl';
@@ -745,7 +751,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     let f = Math.max(bucketFloor(cur.sw, cur.r, ARM.pe, bite), bucketFloor(swA, rA, ARM.pe, bite), bucketFloor(cur.sw, cur.r, peA, bite), bucketFloor(tg.sw, tg.r, tg.ph, bite && step !== 'curl'));
     // the boom does not lower while the bucket is at its floor here (the cylinders are not synchronised: a stick pulled in fast would
     // otherwise dip the bucket into the ground on the way to a tucked pose); the stick and the curl go on, the boom follows once clear
-    lowLock = !bite && cur.y + Math.min(0, vel.y) * 0.55 < Math.max(bucketFloor(cur.sw, cur.r, ARM.pe, bite), bucketFloor(swA, rA, ARM.pe, bite)) + 0.1;
+    lowLock = bite ? 1 : clamp((cur.y + Math.min(0, vel.y) * 0.55 - Math.max(bucketFloor(cur.sw, cur.r, ARM.pe, bite), bucketFloor(swA, rA, ARM.pe, bite)) - 0.1) / 0.6, 0, 1);   // (1 = free, 0 = held: the boom's lowering eases off as the bucket nears its floor)
     // a truck: over its bearing (and out as far as it is), the bucket's lowest point stays CLR over its top
     for (const S of trucksArcs()) {
       if (!S.on) continue;
@@ -806,15 +812,15 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
   function armServo(dt) {
     armTargets();
     if (liftReq > 0) { ctg[0] = Math.max(ctg[0], Math.min(EXC_LIMITS.lmax.boom, cyl[0] + 0.02 + liftReq * 0.05)); liftReq = 0; }   // (a pose touching the ground: the boom extends at full speed)
-    if (lowLock && ctg[0] < cyl[0]) ctg[0] = cyl[0];   // (see guard: no lowering at the floor)
     let act = 0; for (let c = 0; c < 3; c++) { vdw[c] = cylWant(c); if (Math.abs(vdw[c]) > 0.25 * CAPS[c][vdw[c] > 0 ? 0 : 1]) act++; }
+    if (lowLock < 1 && vdw[0] < 0) vdw[0] *= lowLock;   // (see guard: the boom does not lower at the floor)
     if (Math.abs(wrap(tg.sw - cur.sw)) > 0.06 || Math.abs(vel.sw) > 0.25) act++;
     flow += ((act >= 3 ? SHARE : 1) - flow) * Math.min(1, dt / 0.3);   // (the share eases in and out: no step in any speed)
     for (let c = 0; c < 3; c++) {
       const am = Math.max(CAPS[c][0], CAPS[c][1]) / RAMP, e = ctg[c] - cyl[c], up = vdw[c] > 0 || (vdw[c] === 0 && cvel[c] > 0);
       const vd = Math.sign(vdw[c]) * Math.min(Math.abs(vdw[c]), CAPS[c][vdw[c] > 0 ? 0 : 1] * flow);
       cvel[c] += clamp(vd - cvel[c], -am * dt, am * dt);
-      let d = cvel[c] * dt; if ((Math.abs(d) > Math.abs(e) && d * e > 0 && Math.abs(cvel[c]) <= am * dt * 1.01)) { d = e; cvel[c] = 0; }   // settle on the target
+      let d = cvel[c] * dt; if ((Math.abs(d) > Math.abs(e) && d * e > 0 && Math.abs(cvel[c]) <= 0.012)) { d = e; cvel[c] = 0; }   // settle on the target (a slow arrival only: a faster one overshoots a millimetre and brakes, no step in the speed)
       cyl[c] += d;
     }
     armPose();

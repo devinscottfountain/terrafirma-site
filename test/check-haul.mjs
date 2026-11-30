@@ -106,7 +106,7 @@ function measure(W, S) {
         if (V.x < B[0] - 0.2 || V.x > B[1] + 0.2 || Math.abs(V.z) > B[2] + 0.2) continue;
         if (u === 1 && t.bedA > 0.01) continue;   // tipping, far from the excavator
         const c = (V.y - topOf(u, V.x)) * MS;
-        if (c < S.arm) { S.arm = c; if (process.env.GRING && c < -0.02 && S.ringA !== W.t) { S.ringA = W.t; console.log('RINGA ' + S.name + ' c=' + c.toFixed(2) + ' ' + (k >= na - BKO.length * 2 ? 'bucket' : k >= 14 ? 'stick' : 'boom') + ' u' + u + '\n' + (S.ring || []).join('\n')); } S.armAt = W.dig.qa.stepName + '/' + t.st + (k >= na - BKO.length * 2 ? '/bucket' : k >= 14 ? '/stick' : '/boom'); S.armT = W.t; } S.armN++;
+        if (c < S.arm) { S.arm = c; if (process.env.GRING && c < -0.1 && S.ringA !== W.t) { S.ringA = W.t; console.log('RINGA ' + S.name + ' c=' + c.toFixed(2) + ' ' + (k >= na - BKO.length * 2 ? 'bucket' : k >= 14 ? 'stick' : 'boom') + ' u' + u + '\n' + (S.ring || []).join('\n')); } S.armAt = W.dig.qa.stepName + '/' + t.st + (k >= na - BKO.length * 2 ? '/bucket' : k >= 14 ? '/stick' : '/boom'); S.armT = W.t; } S.armN++;
       }
     }
     for (const v of [t.p.fx, t.p.fz, t.p.yf, t.p.yr]) if (!Number.isFinite(v)) S.nan++;
@@ -119,7 +119,7 @@ function measure(W, S) {
   // (a bite step: teeth may be in the ground. The frame a curl hands over counts too: the step ended inside that frame's update)
   if (process.env.GDBG && st0() !== (S.hl || '')) { S.hl = st0(); (S.hist = S.hist || []).push(W.t.toFixed(1) + ':' + S.hl + ':' + W.dig.tip.y.toFixed(2)); if (S.hist.length > 8) S.hist.shift(); }
   if (process.env.GT0 && S.name === process.env.GN && W.t > +process.env.GT0 && W.t < +process.env.GT1 && Math.round(W.t / DT) % 6 === 0) console.log('  T', W.t.toFixed(2), st0(), 'tip y', dig.tip.y.toFixed(2), 'body', B0.x.toFixed(2), B0.z.toFixed(2), B0.y == null ? '' : B0.y.toFixed(2), 'A', [A.a1, A.a2, A.a3].map(v => v.toFixed(2)), 'cur', ['sw', 'r', 'y', 'ph'].map(q => cur[q].toFixed(2)), 'tg', ['sw', 'r', 'y', 'ph'].map(q => dig.qa.tg ? dig.qa.tg[q].toFixed(2) : '?'));
-  if (process.env.GRING) { const row = W.t.toFixed(2) + ' ' + st0() + ' tipy ' + dig.tip.y.toFixed(2) + ' A ' + [A.a1, A.a2, A.a3].map(v => v.toFixed(2)) + ' cur ' + ['sw', 'r', 'y', 'ph'].map(q => cur[q].toFixed(2)) + ' tg ' + ['sw', 'r', 'y', 'ph'].map(q => dig.qa.tg[q].toFixed(2)) + ' F ' + dig.qa.lastF.toFixed(2) + (dig.qa.lowLock ? ' LOCK' : '') + ' vy ' + dig.qa.vel.y.toFixed(2); (S.ring = S.ring || []).push(row); if (S.ring.length > 16) S.ring.shift(); }
+  if (process.env.GRING) { const row = W.t.toFixed(2) + ' ' + st0() + ' tipy ' + dig.tip.y.toFixed(2) + ' A ' + [A.a1, A.a2, A.a3].map(v => v.toFixed(2)) + ' cur ' + ['sw', 'r', 'y', 'ph'].map(q => cur[q].toFixed(2)) + ' tg ' + ['sw', 'r', 'y', 'ph'].map(q => dig.qa.tg[q].toFixed(2)) + ' F ' + dig.qa.lastF.toFixed(2) + (dig.qa.lowLock < 1 ? ' LOCK' + dig.qa.lowLock.toFixed(2) : '') + ' vy ' + dig.qa.vel.y.toFixed(2); (S.ring = S.ring || []).push(row); if (S.ring.length > 16) S.ring.shift(); }
   if (process.env.STEPLOG && S.name === process.env.STEPLOG && st0() !== S.sl) { S.sl = st0(); console.log('  ST', W.t.toFixed(1), S.sl); }
   const isBite = q => q === 'lower' || q === 'drag' || q === 'curl', st = dig.qa.stepName, bite = isBite(st) || isBite(S.prevSt) || S.exitT > 0; S.prevSt = st;
   // the frames after a bite while the bucket comes out of the cut (until its outline is first clear, at most 2 s)
