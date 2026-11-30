@@ -20,7 +20,7 @@ import { createColony, COL, ARRIVE, ROCK_SITES } from './colony.js';
 import { clamp01, sstep, smoother, pchip, pmap, arcClock, lerp } from './util.js';
 import LOOK from './look.json.js';
 import { createGovernor } from './perf.js';
-import { FF, GOV_LOG, POST_MAX, DPR_MAX } from '../env.js';
+import { FF, GOV_LOG, PAR_OK, POST_MAX, DPR_MAX } from '../env.js';
 import { footerView } from '../footer/footer3d.js';
 import { toFooter } from '../footer/foot-model-plan.js';
 import { height as footHeight } from '../footer/foot-model-kit.js';
@@ -747,18 +747,42 @@ export function createFilm({ THREE, host, section, scenes, sol, quality, files }
   let shroudP = null;
   const rtWarm = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }); // the scene pass also draws into a half-float target, so program keys match
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const PARALLEL = renderer.extensions.has('KHR_parallel_shader_compile'), NOOP = new THREE.Object3D();
-  // no KHR_parallel_shader_compile (Firefox): compile() blocks the main thread until the programs link; ?gov=log prints how long each root took
-  // renderer.compile(root, cam, scene) gathers lights from the scene and again from root: with root already in the scene, every light under it counts
-  // twice (the site's 2 work lights -> 4, the colony's fire light -> 2) and the programs compile for a light count that is never drawn. root is lifted
-  // out of its parent's child list for the synchronous gather, so the counts match the real draw and the throwaway draw finds its programs ready
+  const PARALLEL = PAR_OK && renderer.extensions.has('KHR_parallel_shader_compile'), NOOP = new THREE.Object3D();
+  // PARALLEL (Chrome, Safari): compileAsync, as it always was. renderer.compile(root, cam, scene) gathers lights from the scene and again from root: with
+  // root already in the scene, every light under it counts twice (the site's 2 work lights -> 4, the colony's fire light -> 2) and the programs compile
+  // for a light count that is never drawn. root is lifted out of its parent's child list for the synchronous gather, so the counts match the real draw
   const compileIn = root => {
     const par = root.parent, i = par ? par.children.indexOf(root) : -1; if (i >= 0) par.children.splice(i, 1);
-    try {
-      if (PARALLEL) return renderer.compileAsync(root, cam, scene);
-      const t0 = performance.now(); renderer.compile(root, cam, scene); if (GOV_LOG) console.log('[film warm] blocking compile', (root.name || root.type), (performance.now() - t0).toFixed(0) + ' ms'); return Promise.resolve();
-    } finally { if (i >= 0) par.children.splice(i, 0, root); }
+    try { return renderer.compileAsync(root, cam, scene); } finally { if (i >= 0) par.children.splice(i, 0, root); }
   };
+  // No KHR_parallel_shader_compile (Firefox): compile and link block the main thread, on Windows through ANGLE's slow D3D HLSL compiler. One call on the whole
+  // Austin group was 1.7 s on a fast PC, so the warm-up goes leaf by leaf: renderer.compile(leaf, cam, scene), then getUniforms() on its programs, which
+  // is where three waits for the link, then a macrotask yield once SLICE_MS is used. The leaf stays in the scene: compile() gathers the lights from the scene
+  // once and from the leaf (none), so the light counts in the program keys match the real draw with no lifting. Per leaf, not per material: instanced, skinned
+  // and morph variants are keyed on the object. No single task is longer than about one program's compile and link.
+  const SLICE_MS = 8; let hopT = 0;
+  // macrotask yield: not rAF (a background tab must finish), not requestIdleCallback (may never come). MessageChannel keeps the hops tight; while the tab is
+  // visible a setTimeout hop every ~50 ms gives the page's own timers (the loader's 6 s cap) a turn
+  const hop = () => new Promise(r => {
+    if (typeof MessageChannel !== 'function' || (!document.hidden && performance.now() - hopT > 50)) { hopT = performance.now(); return setTimeout(r, 0); }
+    const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0);
+  });
+  const drawables = roots => { const out = []; for (const r of roots) r.traverse(o => { if (o.material) out.push(o); }); return out; };
+  // leaves: drawables to compile; enter(fn) runs fn with the world set up as the real draw sees it and puts everything back before it returns, so every
+  // yield leaves the scene exactly as the live loop expects (before film.ready the loop is not running; warmColony runs after it, with the film possibly on screen)
+  async function compileSliced(label, leaves, enter, one = leaf => renderer.compile(leaf, cam, scene)) {
+    const t0 = performance.now(), progs = new Set(); let i = 0, longest = 0;
+    while (i < leaves.length && !dead) {
+      const s0 = performance.now();
+      enter(() => {
+        do for (const m of one(leaves[i++])) { const p = renderer.properties.get(m).currentProgram; if (p) { p.getUniforms(); progs.add(p.cacheKey); } }
+        while (i < leaves.length && performance.now() - s0 < SLICE_MS);
+      });
+      longest = Math.max(longest, performance.now() - s0);
+      if (i < leaves.length) await hop();
+    }
+    if (GOV_LOG) console.log(`[film warm] ${label}: ${progs.size} programs, ${leaves.length} leaves, ${(performance.now() - t0).toFixed(0)} ms, longest slice ${longest.toFixed(0)} ms`);
+  }
   const spaceRoots = () => [...spaceMeshes, sunCore, ...(sky ? [sky.group] : []), ...planets.entryRoots()];
   // run fn with exactly one world shown, as the loop shows it in that mode. Only site.group holds lights, so its visibility sets the light count in the program keys.
   function inWorld(w, fn) {
@@ -788,25 +812,48 @@ export function createFilm({ THREE, host, section, scenes, sol, quality, files }
     if (prevMode) rig(prevMode === 'site'); // put the visible set's light rig back; lastMode is kept, so its TAA history and motion state survive
     forceShadow = true; // the loop redraws its own shadow map on its next frame
   }
+  // post.warm in slices (no parallel compile): run it once with renderer.render stubbed to record every fullscreen draw it would make (mesh, material, to screen
+  // or to a target: three keys the program on that), compile and link those one per slice, then the real post.warm only draws and allocates
+  async function warmPostSliced() {
+    const real = renderer.render, rec = new Map();
+    renderer.render = obj => { const m = obj.material, rt = renderer.getRenderTarget(), k = m && m.uuid + (rt ? 'r' : 's'); if (m && !rec.has(k)) rec.set(k, { obj, m, rt }); };
+    try { post.warm({ fx: HIGH }); } finally { renderer.render = real; }
+    await compileSliced('post', [...rec.values()], fn => { const rt = renderer.getRenderTarget(); try { fn(); } finally { renderer.setRenderTarget(rt); } }, r => {
+      const keep = r.obj.material; r.obj.material = r.m; renderer.setRenderTarget(r.rt);
+      try { return renderer.compile(r.obj, cam); } finally { r.obj.material = keep; }
+    });
+  }
+  // ?gov=log: how long a warm-up step ran as one task
+  const timed = (label, fn) => { const t0 = performance.now(), n0 = renderer.info.programs.length; fn(); if (GOV_LOG) console.log(`[film warm] ${label}: ${(performance.now() - t0).toFixed(0)} ms, +${renderer.info.programs.length - n0} programs`); };
   async function precompile() {
-    const jobs = [];
     await skyP;
-    inWorld('site', () => jobs.push(compileIn(site.group)));
-    inWorld('space', () => { for (const o of spaceRoots()) jobs.push(compileIn(o)); });
-    await Promise.race([Promise.all(jobs), wait(1500)]);
-    throwaway('site'); throwaway('space');
-    post.warm({ fx: HIGH }); // AO + trails only ever run on the high tier (and only on the lot)
+    if (PARALLEL) {
+      const jobs = [];
+      inWorld('site', () => jobs.push(compileIn(site.group)));
+      inWorld('space', () => { for (const o of spaceRoots()) jobs.push(compileIn(o)); });
+      await Promise.race([Promise.all(jobs), wait(1500)]);
+    } else { // sliced and awaited in full: a timeout here would start the throwaway draw with slices pending, and that brings the long block back
+      await compileSliced('site', drawables([site.group]), fn => inWorld('site', fn));
+      await compileSliced('space', drawables(spaceRoots()), fn => inWorld('space', fn));
+      if (dead) return; // disposed while slicing: no draws on a dead renderer
+    }
+    timed('throwaway site', () => throwaway('site'));
+    if (!PARALLEL) await hop(); // each step below is its own task
+    timed('throwaway space', () => throwaway('space'));
+    if (!PARALLEL) { await hop(); await warmPostSliced(); await hop(); if (dead) return; }
+    timed('post.warm', () => post.warm({ fx: HIGH })); // AO + trails only ever run on the high tier (and only on the lot)
   }
   async function warmColony() {
     if (dead) return;
-    let job; inWorld('colony', () => {
-      // build(0) hides most of the city, the ships and the life; queue every program with everything shown
+    // build(0) hides most of the city, the ships and the life; queue every program with everything shown
+    const showAll = fn => inWorld('colony', () => {
       colonyW.api.build(0, 0); const vis = []; for (const r of [colonyGroup, ...planets.entryRoots()]) r.traverse(o => { vis.push([o, o.visible]); o.visible = true; });
-      try { job = Promise.all([compileIn(colonyGroup), ...planets.entryRoots().map(compileIn)]); } finally { for (const [o, v] of vis) o.visible = v; }
+      try { return fn(); } finally { for (const [o, v] of vis) o.visible = v; }
     });
-    await Promise.race([job, wait(1500)]);
+    if (PARALLEL) { let job; showAll(() => { job = Promise.all([compileIn(colonyGroup), ...planets.entryRoots().map(compileIn)]); }); await Promise.race([job, wait(1500)]); }
+    else await compileSliced('colony', drawables([colonyGroup, ...planets.entryRoots()]), showAll); // one world visit per slice: the film may be on screen between slices
     await new Promise(r => ric(r, BUILD_WAIT)); // the throwaway draw (shadow + depth programs, first uploads) also waits for an idle slot
-    if (!dead && lastMode !== 'colony') throwaway('colony');
+    if (!dead && lastMode !== 'colony') timed('throwaway colony', () => throwaway('colony'));
   }
 
   // ================================================================ lifecycle

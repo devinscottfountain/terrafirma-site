@@ -7,7 +7,7 @@
 // textures stream in after ready as plain map swaps.
 import { SKY_VERT, SKY_FRAG, EQ_FRAG, FS_VERT, ATMOS_FRAG, PRE_FRAG, BLUR_FRAG, FINAL_FRAG } from './foot-glsl.js';
 import { ROOT } from '../root.js';
-import { MSAA, DPR_MAX, HZ, pacer } from '../env.js';
+import { PAR_OK, MSAA, DPR_MAX, HZ, pacer } from '../env.js';
 
 const EYE = [0, 1.7, 0];
 const HORIZON = 0.3;                                 // horizon height in frame, from the top
@@ -323,7 +323,7 @@ function build({ THREE, host, quality, base, canvas, cvIn, renderer, gate, prCap
   // ---------------------------------------------------------------- async compile against the real targets
   function compileTo(target, obj, camera, targetScene = null) {
     const old = renderer.getRenderTarget(); renderer.setRenderTarget(target);
-    try { if (!renderer.extensions.has('KHR_parallel_shader_compile')) { renderer.compile(obj, camera, targetScene); return Promise.resolve(); } return renderer.compileAsync(obj, camera, targetScene); } finally { renderer.setRenderTarget(old); }
+    try { if (!PAR_OK || !renderer.extensions.has('KHR_parallel_shader_compile')) { renderer.compile(obj, camera, targetScene); return Promise.resolve(); } return renderer.compileAsync(obj, camera, targetScene); } finally { renderer.setRenderTarget(old); }
   }
   function compileFS(mat, target) { const sc = new THREE.Scene(), m = new THREE.Mesh(tri, mat); m.frustumCulled = false; sc.add(m); return compileTo(target, sc, fsCam); }
   function compileAll() {

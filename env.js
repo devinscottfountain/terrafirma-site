@@ -6,6 +6,7 @@
 //   ?dpr=N    pixel ratio ceiling for every canvas (film, Solutions, footer)
 //   ?hz=N     frame rate ceiling for the footer and the Mission scene (default: the display rate). ?hz=60 on a 120 / 144 / 160 Hz display
 //             halves their GPU work; both move well under a pixel per frame at rest. Use pacer(HZ) in a loop to honour it.
+//   ?par=0    treat KHR_parallel_shader_compile as missing in any browser: the film and the footer take the Firefox path (sliced blocking compile), for testing it in Chrome
 // (?perf=off|0..5|log still works on the film governor; ?film=0 ?sol=0 ?foot=0 switch a scene off, e.g. ?sol=0&foot=0 leaves one live context.)
 const qs = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
 const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
@@ -14,6 +15,7 @@ const ff = qs.get('ff');
 export const FF = ff === '1' ? true : ff === '0' ? false : /Firefox\//.test(ua) && !/FxiOS/.test(ua);
 const g = qs.get('gov');
 export const GOV_OFF = g === '0', GOV_LOG = g === 'log';
+export const PAR_OK = qs.get('par') !== '0';   // false: ignore the parallel-compile extension even where it exists (QA of the Firefox path)
 export const MSAA = (() => { const n = num('msaa', 0, 4); return n == null ? null : n >= 4 ? 4 : n >= 2 ? 2 : 0; })();   // null = the scene's own default
 export const POST_MAX = num('post', 0, 3);                                                                              // null = no ceiling
 export const DPR_MAX = num('dpr', 0.5, 4) ?? Infinity;
