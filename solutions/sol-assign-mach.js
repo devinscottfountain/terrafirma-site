@@ -16,7 +16,7 @@ export const MS = 1.4;                       // machine scale (model m -> world)
 export const TRK = haulDims(MS);             // the hauler's units in world m
 export const TIP = HAUL.tip;                 // rad: body fully up
 export const FOOT = SITE.FOOT;
-export const TSIM = 9;                       // sim seconds in one run (p 0..1)
+export const TSIM = 10;                      // sim seconds in one run (p 0..1)
 const sm = (a, b, x) => { const t = x <= a ? 0 : x >= b ? 1 : (x - a) / (b - a); return t * t * (3 - 2 * t); };
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -44,11 +44,11 @@ const bedBack = TRK.LF + TRK.LR - TRK.bedC;                   // front axle to b
 const Q = [E.x + Math.cos(HT) * BAY_R, E.z - Math.sin(HT) * BAY_R], PERP = [Math.sin(HT), Math.cos(HT)];
 const BED = [[Q[0] + PERP[0] * BAY_D, Q[1] + PERP[1] * BAY_D], [Q[0] - PERP[0] * BAY_D, Q[1] - PERP[1] * BAY_D]];   // truck 1 (outer bay), truck 2 (inner bay)
 export const BAYS = BED;
-const LANE_V = [7.0, 3.2], TAIL_U = [-8, -24.5];                // lane lines across the pad (truck 1 outer), and where each tail stops (truck 1 deeper, truck 2 behind it)
+const LANE_V = [9.6, 0.4], TAIL_U = [-19, -24.5];                // lane lines across the pad (truck 1 outer), and where each tail stops (truck 1 deeper, truck 2 behind it)
 const TAIL_BEHIND = TRK.LF - TRK.R[0];                        // front axle to the trailer's back end
 const ENTRY_U = -19;                                          // where each lane joins the pad's axis direction
-const DOZ = { v: -3.4, u0: -10, u1: 1, t0: 0.2, push: 2.0, back: 1.5, BL: 3.76 * MS };
-const ROL = { v: [-3.0, 0, 3.0], uE: 14.0, uW: 9.6, t0: 2.6, fwd: 1.5, rev: 1.7 };
+const DOZ = { v: -5.0, u0: 3.5, u1: 10.5, t0: 0.2, push: 2.0, back: 1.5, BL: 3.76 * MS };
+const ROL = { v: [8.2, 9.7, 11.2], uE: 10.0, uW: 5.0, t0: 0.4, fwd: 1.5, rev: 1.7 };
 
 // ---------------------------------------------------------------- truck lanes: the front axle's path, bay -> lane entry -> tip stop (sampled)
 const NS = 48;
@@ -91,7 +91,8 @@ const DIGP = { x: -5.6, z: 6.2 };
 const bearing = (x, z) => Math.atan2(-(z - E.z), x - E.x);
 const aD = bearing(DIGP.x, DIGP.z), rD = Math.hypot(DIGP.x - E.x, DIGP.z - E.z);
 const aB = [0, 1].map(j => aD + wrap(bearing(BED[j][0], BED[j][1]) - aD)), rB = [0, 1].map(j => Math.hypot(BED[j][0] - E.x, BED[j][1] - E.z));
-const TC = 0.5, NPASS = 3, PASS0 = 0.15;                     // s per bucket, buckets per truck, first bucket
+const T_LEAD = 2.0;                                           // s: truck 1 reverses from its staging spot (the tip stop) into its bay before the first bucket
+const TC = 0.5, NPASS = 3, PASS0 = 0.15 + T_LEAD;                     // s per bucket, buckets per truck, first bucket
 // keyframes over one cycle: phase, bearing (0 = the pit, 1 = the truck), reach, tip height over the ground under it (m), bucket angle
 const KF = [[0, 0, 0.7, 0.9, -0.8], [0.17, 0, -0.6, -0.5, -1.4], [0.30, 0, -1.3, 1.6, -1.05], [0.58, 1, 0, 5.6, -0.55], [0.68, 1, 0, 5.4, 0.1], [1.0, 0, 0.7, 0.9, -0.8]];
 function cycle(ph, j, o) {
@@ -112,30 +113,30 @@ function excAt(T, on, o) {
   o.a = cyc.a + (sa - cyc.a) * k; o.r = cyc.r + (sr - cyc.r) * k; o.up = cyc.up + (su - cyc.up) * k; o.ph = cyc.ph + (-1.25 - cyc.ph) * k; o.load = 0;
 }
 
-// ---------------------------------------------------------------- trucks: load, drive out, tip, back home
-// per truck: leaves when its three buckets are in; the drive takes len / SPEED s; the body is up for 1.5 s; truck 1 backs off 0.4 s after truck 2
+// ---------------------------------------------------------------- trucks: staged apart, load, drive out, tip, stay
+// Truck 1 is staged at the tip stop of its road (the far end) and reverses into its bay over T_LEAD s; truck 2 waits in its bay. Each leaves when its
+// three buckets are in, drives its road, tips, and stays there (so the run ends with both on the fill side).
 const SPEED = 12.5, TIP_UP = 0.7, TIP_HOLD = 0.6, TIP_DN = 0.6;
 const T_DEP = [PASS0 + TC * NPASS + 0.05, PASS0 + TC * N_ALL + 0.05];
 const T_OUT = [LANE[0].len / SPEED, LANE[1].len / SPEED];
 const T_ARR = [T_DEP[0] + T_OUT[0], T_DEP[1] + T_OUT[1]];
 const T_TIPEND = [T_ARR[0] + TIP_UP + TIP_HOLD + TIP_DN, T_ARR[1] + TIP_UP + TIP_HOLD + TIP_DN];
-const T_BACK = [Math.max(T_TIPEND[0], T_TIPEND[1] + 0.15), T_TIPEND[1]];   // truck 2 leaves first (it is the one behind), truck 1 follows right after
-const T_HOME = [T_BACK[0] + T_OUT[0], T_BACK[1] + T_OUT[1]];
-export const SCHED = { T_DEP, T_ARR, T_BACK, T_HOME, T_END_PASS };
-function truckPose(j, T, on, exc, o) {
-  let s;
-  if (!on) s = 0;
-  else if (T < T_ARR[j]) s = LANE[j].len * sm(T_DEP[j], T_ARR[j], T);
-  else if (T < T_BACK[j]) s = LANE[j].len;
-  else s = LANE[j].len * (1 - sm(T_BACK[j], T_HOME[j], T));
+export const SCHED = { T_DEP, T_ARR, T_TIPEND, T_LEAD, T_END_PASS };
+// T: this truck's own run time; Te: the excavator's (its buckets fill the body), used when the excavator works too
+function truckPose(j, T, on, exc, Te, o) {
+  let s = j === 0 ? LANE[0].len : 0;   // truck 1 stands at the end of its road, truck 2 in its bay
+  if (on) {
+    if (T < T_DEP[j]) s = j === 0 ? LANE[0].len * (1 - sm(0, T_LEAD, T)) : 0;
+    else s = LANE[j].len * sm(T_DEP[j], T_ARR[j], T);
+  }
   truckAt(j, s, o);
   const a1 = T_ARR[j], a2 = a1 + TIP_UP, a3 = a2 + TIP_HOLD, a4 = a3 + TIP_DN;
   o.bed = on ? TIP * (sm(a1, a2, T) - sm(a3, a4, T)) : 0;
   o.drain = on ? sm(a1 + 0.3, a3, T) : 0;
-  // load: the three buckets from the excavator (when it works too), else already loaded
-  let load = 1;
-  if (exc) { load = 0; for (let b = 0; b < NPASS; b++) { const t = dumpT(j * NPASS + b); load += sm(t - 0.1, t + 0.2, T) / NPASS; } }
-  o.load = on ? load : 0;
+  // load: the three buckets from the excavator (when it works too), else already loaded once it has left the staging spot
+  let load = on ? 1 : 0;
+  if (on && exc) { load = 0; for (let b = 0; b < NPASS; b++) { const t = dumpT(j * NPASS + b); load += sm(t - 0.1, t + 0.2, Te) / NPASS; } }
+  o.load = load;
 }
 
 // ---------------------------------------------------------------- dozer: push line on the pad's south half, east, then back
@@ -167,13 +168,15 @@ function rollerAt(T, o) {
 // ---------------------------------------------------------------- the whole fleet
 export const makeMach = () => ({ exc: { a: 0, r: 0, up: 0, ph: 0, load: 0 }, tr: [0, 1].map(() => ({ s: 0, fx: 0, fz: 0, yf: 0, yr: 0, bed: 0, load: 0, drain: 0 })),
   doz: { x: 0, z: 0, yaw: 0, lift: 0, tilt: 0, drive: 0 }, rol: { x: 0, z: 0, yaw: 0, drive: 0, art: 0 } });
-// on: boolean per key (KEYS order); a machine that is not on keeps its p = 0 pose
-export function poseAt(M, on, p) {
-  const T = simT(p);
-  excAt(T, on[0], M.exc);
-  truckPose(0, T, on[1], on[0], M.tr[0]); truckPose(1, T, on[2], on[0], M.tr[1]);
-  dozerPose(T, on[3], M.doz);
-  if (on[4]) rollerAt(T, M.rol); else rollerAt(-1, M.rol);
+// on: boolean per key (KEYS order); a machine that is not on keeps its ready pose. w0 / w1 (optional, per key, fractions of p): the machine works only
+// inside its window (its own run time is simT of its window's progress, eased at both ends) and stands ready before it and finished after it.
+const winP = (p, w0, w1, k) => { if (!w0 || !w1) return p; const a = w0[k], b = w1[k]; return b - a > 1e-4 ? clamp((p - a) / (b - a), 0, 1) : p; };
+export function poseAt(M, on, p, w0, w1) {
+  const Te = simT(winP(p, w0, w1, 0));
+  excAt(Te, on[0], M.exc);
+  truckPose(0, simT(winP(p, w0, w1, 1)), on[1], on[0], Te, M.tr[0]); truckPose(1, simT(winP(p, w0, w1, 2)), on[2], on[0], Te, M.tr[1]);
+  dozerPose(simT(winP(p, w0, w1, 3)), on[3], M.doz);
+  if (on[4]) rollerAt(simT(winP(p, w0, w1, 4)), M.rol); else rollerAt(-1, M.rol);
   return M;
 }
 
@@ -200,3 +203,13 @@ export function bodiesAt(M, out) {
   return out;
 }
 export const ROLLER_STATE = ROLE;
+
+// ---------------------------------------------------------------- work areas (drawn by sol-assign.js): one clear shape per assignment
+// pad frame rectangles { u0, u1, v0, v1 } for the dozer's and the roller's areas on the fill; the dig's is the pit rectangle grown by DIG_M on every side;
+// the trucks' roads are their lanes (a band of ROAD_W m from the bay to a little past the tip stop)
+export const DIG_M = 1.4, ROAD_W = 2.8;
+export const AREA = {
+  doz: { u0: DOZ.u0 - 2.5, u1: DOZ.u1 + DOZ.BL, v0: DOZ.v - 3.7, v1: DOZ.v + 3.7 },
+  rol: { u0: ROL.uW - 2.0, u1: ROL.uE + 3.5, v0: ROL.v[0] - 1.7, v1: ROL.v[2] + 1.7 },
+};
+export const READY = { doz: [padX(DOZ.u0, DOZ.v), padZ(DOZ.u0, DOZ.v)], rol: [padX(ROL.uE, ROL.v[0]), padZ(ROL.uE, ROL.v[0])] };   // where the dozer and the roller stand ready (grow origins)

@@ -106,15 +106,54 @@ const R = await page.evaluate(async ({ phone }) => {
     reset(); step(2); const before = A.work.map(w => w.mesh.visible);
     assign(k); step(2);
     const early = A.work[k].mat.uniforms.uReveal.value, ringOn = A.ring[k].mesh.visible;
-    step(30); const ringStill = A.ring[k].mesh.visible; step(60);
+    step(30); const ringStill = A.ring[k].mesh.visible && A.ring2[k].mesh.visible; step(60);
     const T = A.tagState.tags, c = A.work[k].mat.uniforms.uColor.value, hex = c.getHex(), want = parseInt(COL[k].slice(1), 16);
     const dch = (a, b) => Math.max(Math.abs((a >> 16) - (b >> 16)), Math.abs(((a >> 8) & 255) - ((b >> 8) & 255)), Math.abs((a & 255) - (b & 255)));
     out.each.push({
       k, onlyMe: A.on.every((v, j) => v === (j === k)), text: T[k].text, wantText: names[k] + ' · Job ' + k, css: T[k].css, wantCss: COL[k],
       othersText: T.every((t, j) => j === k || (t.text === names[j] && t.css === '' && !t.on)), workMe: A.work[k].mesh.visible, workOthers: A.work.every((w, j) => j === k || !w.mesh.visible) && before.every(v => !v),
-      drawEarly: early, drawLate: A.work[k].mat.uniforms.uReveal.value, ring: ringOn && ringStill, ringGone: !A.ring[k].mesh.visible, colorErr: dch(hex, want),
+      drawEarly: early, drawLate: A.work[k].mat.uniforms.uReveal.value, ring: ringOn && ringStill, ringGone: !A.ring[k].mesh.visible && !A.ring2[k].mesh.visible, colorErr: dch(hex, want),
       segs: A.work[k].geo.drawRange.count / 6,
     });
+  }
+  // 2b) layout at p 0: idle and all assigned. No two machine boxes overlap, tag plates keep 16 px of air, nothing rises into the heading,
+  // the dig area is wide, and every machine has a fill and a line drawing
+  {
+    const cv = S.qa.renderer.domElement.getBoundingClientRect(), hd = document.querySelector('#solutions h1, #solutions h2'), hr = hd ? hd.getBoundingClientRect() : null;
+    const headB = hr && hr.bottom > cv.top + 1 ? hr.bottom - cv.top : 0;   // heading bottom in canvas px (0 when it sits above the stage)
+    const lay = (tag) => {
+      step(12); const o = { tag, boxOv: [], tagGap: 1e9, tagAt: '', head: 1e9, headAt: '', headB };
+      const bx = A.BOX, T = A.tagState.tags;
+      for (let i = 0; i < 5; i++) {
+        for (let j = i + 1; j < 5; j++) { const a = bx[i], b = bx[j]; if (a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]) o.boxOv.push(KEYS[i] + '/' + KEYS[j]); }
+        o.head = Math.min(o.head, bx[i][1] - headB); if (bx[i][1] - headB === o.head) o.headAt = 'box ' + KEYS[i];
+        if (T[i].on !== undefined && T[i].rect[2] > T[i].rect[0]) { if (T[i].rect[1] - headB < o.head) { o.head = T[i].rect[1] - headB; o.headAt = 'tag ' + KEYS[i]; }
+          for (let j = i + 1; j < 5; j++) { const a = T[i].rect, b = T[j].rect; const gx = Math.max(b[0] - a[2], a[0] - b[2]), gy = Math.max(b[1] - a[3], a[1] - b[3]); const g = Math.max(gx, gy); if (g < o.tagGap) { o.tagGap = g; o.tagAt = KEYS[i] + '/' + KEYS[j]; } } }
+        if (A.on[i]) { const w = A.workBox(i); if (w[0] < 1e8) { if (w[1] - headB < o.head) { o.head = w[1] - headB; o.headAt = 'work ' + KEYS[i]; } o['w' + i] = [w[2] - w[0], w[3] - w[1]]; } }
+      }
+      o.areaOv = 0; const AK = [0, 3, 4]; for (let a = 0; a < 3; a++) for (let b = a + 1; b < 3; b++) { if (!A.on[AK[a]] || !A.on[AK[b]]) continue; const u = A.workBox(AK[a]), v = A.workBox(AK[b]); const ox = Math.min(u[2], v[2]) - Math.max(u[0], v[0]), oy = Math.min(u[3], v[3]) - Math.max(u[1], v[1]); if (ox > 0 && oy > 0) o.areaOv = Math.max(o.areaOv, ox * oy / Math.min((u[2] - u[0]) * (u[3] - u[1]), (v[2] - v[0]) * (v[3] - v[1]))); }
+      return o;
+    };
+    reset(); run(0); step(3); out.layIdle = lay('idle');
+    reset(); step(2); run(0); for (let k = 0; k < 5; k++) assign(k); step(60); out.layAll = lay('all');
+    out.layParts = { fill: A.fill.map(f => f.mesh.visible), arrows: A.arrows.map(f => f.mesh.visible), segs: A.work.map(w => w.geo.drawRange.count / 6), ring2: A.ring2.map(r => r.mesh.visible) };
+  }
+  // 2c) the assign moment: two ring pings over about 0.8 s, the fill grows outward from the machine
+  {
+    reset(); step(2); run(0); assign(0); step(3);
+    const g0 = A.fill[0].mat.uniforms.uGrow.value; step(18); const g1 = A.fill[0].mat.uniforms.uGrow.value;
+    step(24); const r1 = A.ring[0].mesh.visible, r2 = A.ring2[0].mesh.visible; step(45);
+    out.ping = { g0, g1, r1, r2, gone: !A.ring[0].mesh.visible && !A.ring2[0].mesh.visible, gFull: A.fill[0].mat.uniforms.uGrow.value, PING: A.PING_S };
+  }
+  // 2d) the optional from / to window: ready outside it, working inside it, eased at the ends
+  {
+    reset(); step(2); run(0); step(2); const base = snap();   // all idle at p 0
+    ev('tf:solutions-assign', { key: 'dig', label: 'Win', color: '#ff9f43', from: 0.5, to: 0.9 }); step(2);
+    run(0.3); step(3); const before = snap(); run(0.95); step(3); const after = snap(); run(1); step(3); const end = snap(); run(0.7); step(3); const inside = snap();
+    out.win = { readyBefore: maxd(base, before), settledAfter: maxd(after, end), moves: maxd(base, inside), w0: A.W0[0], w1: A.W1[0] };
+    // garbage and inverted windows fall back to the whole run
+    reset(); step(2); ev('tf:solutions-assign', { key: 'dig', label: 'Bad', color: '#ff9f43', from: 0.8, to: 0.2 }); out.badWin = [A.W0[0], A.W1[0]];
+    reset(); step(2); ev('tf:solutions-assign', { key: 'dig', label: 'NaN', color: '#ff9f43', from: 'x', to: null }); out.nanWin = [A.W0[0], A.W1[0]];
   }
   // an rgb() colour string
   reset(); step(2); ev('tf:solutions-assign', { key: 'roller', label: 'Rgb', color: 'rgb(79, 195, 232)' }); step(2);
@@ -144,7 +183,8 @@ const R = await page.evaluate(async ({ phone }) => {
   reset(); step(2); run(0); assign(0); step(2); const r0 = roots(), t0 = trk(), e0 = [A.M.exc.a, A.M.exc.r, A.M.exc.up, A.M.exc.ph]; run(0.6); step(3); const r1 = roots(), t1 = trk(), e1 = [A.M.exc.a, A.M.exc.r, A.M.exc.up, A.M.exc.ph];
   out.idleStay = Math.max(maxd(r0.slice(1).flat(), r1.slice(1).flat()), maxd(t0, t1)); out.excMoved = maxd(e0, e1);
   // only the trucks and the excavator: truck 1 alone moves, the rest stay
-  reset(); step(2); run(0); assign(1); step(2); const u0 = roots(), s0 = trk(); run(0.6); step(3); const u1 = roots(), s1 = trk();
+  reset(); step(2); run(0); assign(1); step(2); const u0 = roots(), s0 = trk(); run(0.3); step(3);   // truck 1 starts staged at the tip end and drives back there, so compare mid-run
+   const u1 = roots(), s1 = trk();
   out.truckAlone = [maxd(u0[3].concat(u0[4]).concat(u0[0], u0[1], u0[2]), u1[3].concat(u1[4]).concat(u1[0], u1[1], u1[2])), maxd(s0.slice(0, 4), s1.slice(0, 4)), maxd(s0.slice(4), s1.slice(4))];
 
   // 4) focus dims the others to about 30%, null restores
@@ -241,6 +281,16 @@ ok('drawings are lighter on low tier / phone (dig: no hatch)', !phone || R.each[
 ok('run is a pure function of p (sweep, jump and settle give the same poses)', R.pure < 1e-6, `max diff ${R.pure}`);
 ok('run reads detail.p at once, clamps to 0..1 and ignores NaN', R.syncRead && R.clampHi && R.clampLo && R.nanIgnored);
 ok('unassigned machines stay idle while an assigned one works', R.idleStay < 1e-6 && R.excMoved > 0.05, `idle drift ${R.idleStay}, excavator moved ${f2(R.excMoved)}`);
+ok('assign ping: two rings over about 0.8 s (both on at 0.7 s, gone by 1.4 s), the fill grows outward from the machine', R.ping.PING === 0.8 && R.ping.r1 && R.ping.r2 && R.ping.gone && R.ping.g1 > R.ping.g0 && R.ping.g1 < R.ping.gFull && R.ping.gFull > 1, JSON.stringify(R.ping));
+ok('from/to window: the machine stands ready before it, holds still after it, and works inside it', R.win.readyBefore < 1e-6 && R.win.settledAfter < 1e-6 && R.win.moves > 0.5 && R.win.w0 === 0.5 && R.win.w1 === 0.9, JSON.stringify(R.win));
+ok('from/to window: an inverted or non-numeric window means the whole run', R.badWin[0] === 0 && R.badWin[1] === 1 && R.nanWin[0] === 0 && R.nanWin[1] === 1, JSON.stringify([R.badWin, R.nanWin]));
+for (const L of [R.layIdle, R.layAll]) {
+  ok(`${L.tag} at p 0: no two machine screen boxes overlap${phone ? ' (desktop only; a phone shows the whole line-up on 390 px, bodies stay apart, see the node check)' : ''}`, phone || L.boxOv.length === 0, L.boxOv.join(' '));
+  ok(`${L.tag} at p 0: tag plates keep at least 16 px of air`, L.tagGap >= 16, `closest ${L.tagAt} ${f2(L.tagGap)} px`);
+  ok(`${L.tag} at p 0: machines, tags and work stay below the heading`, L.head >= 0, `${L.headAt} ${f2(L.head)} px below it (heading bottom ${f2(L.headB)} px)`);
+}
+ok('all assigned: dig, dozer and roller areas overlap marginally (bounding boxes, under 6% of the smaller)', R.layAll.areaOv < 0.06, f2(R.layAll.areaOv * 100) + '%');
+ok('all assigned: dig area at least 140 px across, every machine has a fill and a drawing', phone ? true : (R.layAll.w0[0] >= 140 && R.layParts.fill.every(Boolean) && R.layParts.segs.every(n => n > 0)), `dig ${R.layAll.w0.map(f2)} px, fills ${R.layParts.fill}, segs ${R.layParts.segs}`);
 ok('a lone assigned truck moves, nothing else does', R.truckAlone[0] < 1e-6 && R.truckAlone[1] > 1 && R.truckAlone[2] < 1e-6, R.truckAlone.map(f2).join(' / '));
 ok('focus: the others dim to about 30%, the focused one and its tag stay full', R.focus.dim.every((v, i) => (i === 3 ? v > 0.97 : Math.abs(v - 0.3) < 0.03)) && R.focus.hl[3] === 1 && R.focus.hl.filter(Boolean).length === 1 && R.focus.workOp[3] > R.focus.workOp[0] * 2.5, `dim ${R.focus.dim.map(f2).join(',')} workOp ${R.focus.workOp.map(f2).join(',')}`);
 ok('focus null (and an unknown key) restores everything', R.focusOff.dim.every(v => v > 0.97) && R.focusOff.hl.every(v => v === 0) && R.focusUnknown.every(v => v > 0.97) && R.focusTruck2[2] > 0.97 && R.focusTruck2[1] < 0.35, `off ${R.focusOff.dim.map(f2).join(',')} unknown ${R.focusUnknown.map(f2).join(',')} truck2 ${R.focusTruck2.map(f2).join(',')}`);

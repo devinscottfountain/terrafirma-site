@@ -138,6 +138,9 @@ const shot = (page, name, sel = null) => (sel ? page.locator(sel).screenshot({ p
   const assigns = first.filter(l => l.ev === 'assign' && !l.d.reset);
   ok(JSON.stringify(assigns.map(a => a.d.key)) === JSON.stringify(rowInfo.map(r => r.key)), 'assigns in DOM order ' + assigns.map(a => a.d.key));
   ok(assigns.every((a, i) => a.d.label === rowInfo[i].name), 'assign label = task name');
+  // from/to = (start-1)/N and end/N for N=9 shifts, read from the rows' data-start / data-end
+  const win = await page.evaluate(() => [...document.querySelectorAll('[data-sol-task]')].map(r => [+r.getAttribute('data-start'), +r.getAttribute('data-end')]));
+  ok(assigns.every((a, i) => Math.abs(a.d.from - (win[i][0] - 1) / 9) < 1e-6 && Math.abs(a.d.to - win[i][1] / 9) < 1e-6 && a.d.from >= 0 && a.d.to <= 1 && a.d.to > a.d.from), 'assign carries from/to window ' + assigns.map(a => a.d.from.toFixed(2) + '-' + a.d.to.toFixed(2)));
   ok(assigns.every(a => /^#[0-9a-f]{6}$/.test(a.d.color)) && new Set(assigns.map(a => a.d.color)).size === 5, 'colours are distinct hex ' + assigns.map(a => a.d.color));
   const at = assigns.map(a => (a.t - t0) / 1000);
   ok(Math.abs(at[0] - 4.1) < 0.35 && at.every((v, i) => i === 0 || Math.abs(v - at[i - 1] - 1.6) < 0.25), 'assign timing 4.1 s then every 1.6 s ' + at.map(v => v.toFixed(2)));
