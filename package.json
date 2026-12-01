@@ -2,6 +2,13 @@
   "name": "terrafirma-site",
   "private": true,
   "type": "module",
-  "scripts": { "build": "node build.mjs" },
-  "devDependencies": { "esbuild": "~0.28.2", "three": "0.160.0" }
+  "scripts": {
+    "build": "node build.mjs",
+    "release": "node scripts/release.mjs",
+    "check:pointer": "node test/check-pointer.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "~0.28.2",
+    "three": "0.160.0"
+  }
 }
