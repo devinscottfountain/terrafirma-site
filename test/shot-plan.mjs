@@ -19,7 +19,9 @@ async function boot(browser, layout, vp) {
   await page.waitForFunction(() => window.TFSolutions && window.TFSolutions.warmed, null, { timeout: 300000 });
   await page.evaluate(() => { document.getElementById('solutions').scrollIntoView(); }); await page.waitForTimeout(400);
   await page.evaluate(() => { const S = window.TFSolutions.sol; S.stop(); S.setMode(0, true); S.renderNow(1 / 60, 3);
-    const d = document.createElement('div'); d.id = 'burn'; d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:99;font:600 13px ui-monospace,monospace;color:#fff;background:rgba(200,40,40,.85);padding:3px 8px;border-radius:3px'; document.body.appendChild(d); });
+    const d = document.createElement('div'); d.id = 'burn'; d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:99;font:600 13px ui-monospace,monospace;color:#fff;background:rgba(200,40,40,.85);padding:3px 8px;border-radius:3px'; document.body.appendChild(d);
+    // a stand-in for the Planning controls panel (the real one is not on the test page): a glass bar in the reserve above the cards, so the overlap with the drawing can be judged
+    const sec = document.getElementById('solutions'), cards = [...sec.querySelectorAll('.tabs button')]; if (cards.length && innerWidth > 991) { const top = Math.min(...cards.map(b => b.getBoundingClientRect().top)), p = document.createElement('div'); p.style.cssText = `position:fixed;left:50%;transform:translateX(-50%);width:min(720px,60vw);top:${top - 104}px;height:88px;z-index:50;background:rgba(20,24,30,.55);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.14);border-radius:12px;color:#aab;font:11px ui-monospace,monospace;padding:12px 16px;box-sizing:border-box`; p.textContent = 'PLANNING CONTROLS (stand-in)'; document.body.appendChild(p); } });
   return page;
 }
 const frame = async (page, file, text) => { await page.evaluate(t => { document.getElementById('burn').textContent = t; }, text); await page.waitForTimeout(120); await page.screenshot({ path: file }); };

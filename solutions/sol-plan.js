@@ -45,7 +45,7 @@ export function planState(t, o) {
   }
   o.prog = sum / 4;                                                           // mean share of the cut and fill moved
   o.tint = sstep(8.2, 10.4, tt) * (1 - sstep(8.0, 9.0, tau));                // red / blue colour: in at step 2, gone as grade is reached
-  o.labels = sstep(9.6, 10.6, tt) * (1 - sstep(0.1, 0.9, tau));              // volume labels: step 2 only
+  o.labels = sstep(9.6, 10.6, tt) * (1 - sstep(0, 0.6, tau));                // volume labels: step 2 only (gone in the first 0.6 s of Simulate, before the machines are in)
   o.flow = sstep(0.3, 1.2, tau);                                              // material streaming (per pairing: pf)
   o.mach = sstep(0, 0.6, tau);                                                // machines fade in as the step starts
   o.fade = sstep(0, 0.4, t) * (1 - sstep(TOTAL - 0.4, TOTAL, t));            // short dip across the loop restart (no hard cut)

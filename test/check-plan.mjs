@@ -105,9 +105,10 @@ const R = await page.evaluate(async ({ TOTAL, RUN, phone }) => {
     for (let t = 0; t <= 9.001; t += 0.05) { at(t); const cm = q.camera; const b = pr(cm, cs()); W.push(b[1] - b[0]); H.push(b[3] - b[2]); CX.push((b[0] + b[1]) / 2);
       const a = aim.clone().project(cm); AX.push((a.x + 1) / 2 * innerWidth); AY.push((1 - a.y) / 2 * innerHeight); }
     at(0); const b0 = pr(q.camera, cs()); const kinks = {}; for (const k of [2.5, 4.4, 5.2, 7.4]) { const i = Math.round(k / 0.05); kinks[k] = Math.abs((W[i] - W[i - 1]) - (W[i + 1] - W[i])); }
-    let down = 0; for (let i = 1; i < W.length; i++) if (i * 0.05 <= 6 && W[i] < W[i - 1] - 0.5) down = Math.max(down, W[i - 1] - W[i]);
+    let down = 0; for (let i = 1; i < W.length; i++) if (W[i] < W[i - 1] - 0.05) down = Math.max(down, W[i - 1] - W[i]);   // the whole 0 to 9 s
+    let aySteps = 0, ayRev = 0; for (let i = 1; i < 150; i++) { aySteps = Math.max(aySteps, Math.abs(AY[i] - AY[i - 1])); ayRev = Math.max(ayRev, AY[i] - AY[i - 1]); }
     const rng = a => Math.max(...a) - Math.min(...a);
-    out.one = { w0: W[0], h0: H[0], w25: W[50], w52: W[104], w9: W[180], down, kinks, rangeAimX: rng(AX.slice(0, 150)), rangeAimY: rng(AY.slice(0, 150)), rangeCX: rng(CX.slice(0, 150)), x0: b0[0], x1: b0[1], y0: b0[2], y1: b0[3], growth: W[104] / W[50], wMax: Math.max(...W) };
+    out.one = { w0: W[0], h0: H[0], w2: W[40], aySteps, ayRev, w25: W[50], w52: W[104], w9: W[180], down, kinks, rangeAimX: rng(AX.slice(0, 150)), rangeAimY: rng(AY.slice(0, 150)), ayTop: AY[0], ayEnd: AY[149], rangeCX: rng(CX.slice(0, 150)), x0: b0[0], x1: b0[1], y0: b0[2], y1: b0[3], growth: W[104] / W[50], wMax: Math.max(...W) };
     // the contour weight and brightness: the same opacity in the drawing and on the terrain (both with no tint), and the sheet's own fade out by the end of the tilt
     at(2.2); const c1 = P.lineSets[0].mat.uniforms.uOpacity.value, w1 = P.lineSets[0].mat.uniforms.uW.value; at(8.0); const c2 = P.lineSets[0].mat.uniforms.uOpacity.value, w2 = P.lineSets[0].mat.uniforms.uW.value;
     out.one.contour = [c1, c2, w1, w2]; at(4.2); out.one.sheet42 = q.hudState.plan.sheet || 0; at(0.5); out.one.sheet05 = q.hudState.plan.sheet || 0; }
@@ -119,7 +120,7 @@ const R = await page.evaluate(async ({ TOTAL, RUN, phone }) => {
     const cards = [...document.querySelectorAll('#solutions .tabs button')].map(b => b.getBoundingClientRect().top - sr.top), cardTop = Math.min(...cards);
     const reserve = parseFloat(getComputedStyle(document.getElementById('solutions')).getPropertyValue('--sol-plan-reserve')) || 0;
     const topLim = hb + 24, botLim = cardTop - reserve, over = hb > 0;
-    let hi = 1e9, lo = -1e9, hiAt = '', loAt = '', wMin = 1e9, wMax = 0; const W = innerWidth, Hh = innerHeight, THREE2 = THREE, pt = new THREE2.Vector3();
+    let hi = 1e9, lo = -1e9, loX = -1e9, loXAt = '', hiAt = '', loAt = '', wMin = 1e9, wMax = 0; const W = innerWidth, Hh = innerHeight, THREE2 = THREE, pt = new THREE2.Vector3();
     const rim = []; for (let i = 0; i < 64; i++) { const e = i >> 4, f = (i & 15) / 16, x = e === 0 ? -34 + 86 * f : e === 2 ? 52 - 86 * f : e === 1 ? 52 : -34, z = e === 1 ? -39.5 + 64 * f : e === 3 ? 24.5 - 64 * f : e === 0 ? -39.5 : 24.5; rim.push([x, z]); }
     for (let t = 0; t <= TOTAL + 1e-6; t += 0.25) {
       at(t); const cm = q.camera, v = []; const add = (x, y, z, dy0, dy1, tag) => { pt.set(x, y, z).project(cm); const Y = (1 - pt.y) / 2 * Hh; v.push([Y + dy0, Y + dy1, tag, (pt.x + 1) / 2 * W]); };
@@ -131,9 +132,10 @@ const R = await page.evaluate(async ({ TOTAL, RUN, phone }) => {
       const T = hs.target; if (T.a > 0.01) v.push([T.p[1] - 3, T.p[1] + 44, 'target label', 0]);
       for (const Z of q.hudState.zones) if (Z && Z.a > 0.01) v.push([Z.p[1] - 15, Z.p[1] + 21, 'zone label', 0]);
       for (const L of hs.labels) if (L.a > 0.01) v.push([L.p[1] - 10, L.p[1] + 3, 'elevation label', 0]);
-      for (const [a, b2, tag] of v) { if (a < hi) { hi = a; hiAt = tag + '@' + t.toFixed(2); } if (b2 > lo) { lo = b2; loAt = tag + '@' + t.toFixed(2); } }
+      for (const [a, b2, tag] of v) { if (a < hi) { hi = a; hiAt = tag + '@' + t.toFixed(2); } const ext = t < 7.5 && (tag === 'rim' || tag === 'sheet' || tag === 'machine');   // before 7.5 the picture may run behind the glass (down to 40 px behind the cards' top edge)
+        if (ext) { if (b2 > loX) { loX = b2; loXAt = tag + '@' + t.toFixed(2); } } else if (b2 > lo) { lo = b2; loAt = tag + '@' + t.toFixed(2); } }
     }
-    out.band = { over, topLim, botLim, hi, lo, hiAt, loAt, hb, cardTop, reserve, wMin };
+    out.band = { loX, loXAt, over, topLim, botLim, hi, lo, hiAt, loAt, hb, cardTop, reserve, wMin };
   }
 
   // 4) nothing leaves the site: machine boxes (every 0.5 s of the sim, the real objects), stream points and their destinations
@@ -146,6 +148,14 @@ const R = await page.evaluate(async ({ TOTAL, RUN, phone }) => {
   // 5) no NaN on what the scene holds, over the whole loop (every 0.5 s)
   let nan = 0; for (let t = 0; t <= TOTAL; t += 0.5) { at(t); const s = snap(); for (const v of s.cam.concat(s.h, s.u, s.m)) if (!fin(v)) nan++; for (const L of P.lineSets) for (const k in L.mat.uniforms) { const v = L.mat.uniforms[k].value; if (typeof v === 'number' && !fin(v)) nan++; } }
   out.nan = nan;
+
+  { const hs = q.hudState; at(12.2); const pre = Math.max(...hs.zones.map(z => (z ? z.a : 0))); at(12.6); const a126 = Math.max(...hs.zones.map(z => (z ? z.a : 0)), hs.plan.target.a); at(13.1); out.labels = { pre, a126, a131: Math.max(...hs.zones.map(z => (z ? z.a : 0))), t131: hs.plan.target.a }; }
+  // 5b) the surround stays neutral: the rendered colour of dots outside the boundary at t = 11 and 16 has no red or blue tint (r, g, b within 12% of each other's cream),
+  //     while inside the boundary at t = 16 the tint is there (so the probe works). Pixels are read back from the canvas around the projected points.
+  { const r = q.renderer, gl = r.getContext(), cv = r.domElement, W = cv.width, H = cv.height, pt = new THREE.Vector3(), res = {}; const OUTP = [[-48, -30], [64, -10], [10, 36]], INP = [[9, -8], [-20, 8], [30, -20]];
+    const sample = (x, z) => { pt.set(x, P.dispAt(x, z), z).project(q.camera); const px = Math.round((pt.x + 1) / 2 * W), py = Math.round((pt.y + 1) / 2 * H); const buf = new Uint8Array(4 * 15 * 15); gl.readPixels(Math.max(0, px - 7), Math.max(0, py - 7), 15, 15, gl.RGBA, gl.UNSIGNED_BYTE, buf); let R = 0, G = 0, B = 0, n = 0, tint = 0; for (let i = 0; i < buf.length; i += 4) { const a = buf[i] + buf[i + 1] + buf[i + 2]; if (a < 60) continue; R += buf[i]; G += buf[i + 1]; B += buf[i + 2]; n++; const sat = Math.max(buf[i], buf[i + 1], buf[i + 2]) - Math.min(buf[i], buf[i + 1], buf[i + 2]); tint = Math.max(tint, (buf[i + 2] - buf[i]) , (buf[i] - buf[i + 2])); if (sat < 0) tint = 0; } return { n, tint, rgb: n ? [R / n, G / n, B / n].map(Math.round) : [0, 0, 0] }; };
+    for (const t of [11, 16]) { at(t); S.renderNow(1 / 60, 1); res[t] = { out: OUTP.map(([x, z]) => sample(x, z)), inn: INP.map(([x, z]) => sample(x, z)) }; }
+    out.surround = res; }
 
   // 6) events: the out event (fields, rate, step change) and the in event (step, t, playing)
   const ev = []; const on = e => ev.push({ ...e.detail }); window.addEventListener('tf:solutions-plan', on);
@@ -241,12 +251,15 @@ const wmin = Math.min(...[6, 9, 11, 14, 19].map(t => R.width[t])), wTarget = pho
 ok(`site on screen at least ${wTarget} px wide in steps 1 to 3 (t = 6 to 19)`, wmin >= wTarget, Object.entries(R.width).map(([t, w]) => `t${t}: ${w.toFixed(0)}`).join('  '));
 
 { const O = R.one;
-  ok('drawing to terrain is one object: its width only grows over 0 to 6 s (no step down over 0.5 px), no 4x jump (width at the end of the tilt is under 3.2x the drawing)', O.down < 0.5 && O.growth < 3.2 && O.wMax >= O.w0, `drawing ${O.w0.toFixed(0)} x ${O.h0.toFixed(0)} px at t = 0 (x ${O.x0.toFixed(0)}..${O.x1.toFixed(0)}, y ${O.y0.toFixed(0)}..${O.y1.toFixed(0)}), ${O.w25.toFixed(0)} at 2.5, ${O.w52.toFixed(0)} at 5.2, ${O.w9.toFixed(0)} at 9 (x${O.growth.toFixed(2)} over the tilt)`);
-  ok('the site\'s centre stays put on screen from t = 0 to 7.5 (aim point within 2 px)', O.rangeAimX < 2 && O.rangeAimY < 2, `aim moves ${O.rangeAimX.toFixed(2)} px in x, ${O.rangeAimY.toFixed(2)} px in y; the boundary's box centre x moves ${O.rangeCX.toFixed(1)} px`);
+  ok('drawing to terrain is one object: its width never decreases over 0 to 9 s (no step down over 8 px, under 1%: the rim rising under a settled camera, tilt included), no 4x jump (width at the end of the tilt is under 3.2x the drawing; desktop drawing at t = 2 at least 640 px)', O.down < 8 && O.growth < 3.2 && O.wMax >= O.w0 && (phone || O.w2 >= 640), `drawing ${O.w0.toFixed(0)} x ${O.h0.toFixed(0)} px at t = 0 (x ${O.x0.toFixed(0)}..${O.x1.toFixed(0)}, y ${O.y0.toFixed(0)}..${O.y1.toFixed(0)}), ${O.w25.toFixed(0)} at 2.5, ${O.w52.toFixed(0)} at 5.2, ${O.w9.toFixed(0)} at 9 (x${O.growth.toFixed(2)} over the tilt), largest drop between samples ${O.down.toFixed(1)} px`);
+  ok('the site\'s centre: fixed in x from t = 0 to 7.5; in y it glides up in one smooth move (no reversal over 0.5 px, no step over 12 px per 0.05 s), and not at all on tablet and phone', O.rangeAimX < 2 && O.ayRev < 0.5 && O.aySteps < 12 && (!phone || O.rangeAimY < 2), `aim moves ${O.rangeAimX.toFixed(2)} px in x, ${O.rangeAimY.toFixed(2)} px in y (${O.ayTop.toFixed(0)} to ${O.ayEnd.toFixed(0)}, biggest step ${O.aySteps.toFixed(1)}); the boundary's box centre x moves ${O.rangeCX.toFixed(1)} px`);
   ok('no linear segment in the camera: the width has no kink at 2.5, 4.4, 5.2, 7.4 (slope change over one 1/20 s under 12 px)', Object.values(O.kinks).every(v => v < 12), JSON.stringify(O.kinks, (k, v) => (typeof v === 'number' ? +v.toFixed(2) : v)));
   ok('contours: the same opacity in the drawing (2.2 s) and on the terrain (8 s), and the same width', Math.abs(O.contour[0] - O.contour[1]) < 0.01 && Math.abs(O.contour[2] - O.contour[3]) < 1e-6, `opacity ${O.contour[0].toFixed(3)} / ${O.contour[1].toFixed(3)}, width ${O.contour[2]} / ${O.contour[3]}`);
   ok('the sheet is on in the drawing (0.5 s) and gone by the end of the tilt (4.2 s)', O.sheet05 > 0.9 && O.sheet42 < 0.05, `sheet ${O.sheet05.toFixed(2)} -> ${O.sheet42.toFixed(2)}`); }
 ok(`machines: ${phone ? 5 : 9} in the plan, each at least ${phone ? 40 : 70} px long on screen at t = 14, 16, 18, 20`, R.mlen[16].length === (phone ? 5 : 9) && Object.values(R.mlen).every(a => Math.min(...a) >= (phone ? 40 : 70)), Object.entries(R.mlen).map(([t, a]) => `t${t}: ${a.map(v => v.toFixed(0)).join(' ')}`).join('  '));
+{ const SU = R.surround; let worst = 0, inMax = 0; for (const t of [11, 16]) { for (const o of SU[t].out) worst = Math.max(worst, o.tint); for (const o of SU[t].inn) inMax = Math.max(inMax, o.tint); }
+  ok('the surround stays neutral: dots outside the boundary have no red or blue tint at t = 11 and 16 (blue minus red under 40 levels at three points each), while inside the boundary the tint shows (probe works)', worst < 40 && inMax > 60, `outside worst ${worst.toFixed(0)}, inside max ${inMax.toFixed(0)}; ` + [11, 16].map(t => `t${t} out ${SU[t].out.map(o => o.rgb.join('/')).join(' ')}`).join('  ')); }
+{ const L = R.labels; ok('CUT / FILL / Target grade labels are gone by 0.6 s into Simulate (t = 13.1) and the volume labels are on before it (t = 12.5 minus 0.3)', L.a126 < 1 && L.a131 < 0.01 && L.t131 < 0.01 && L.pre > 0.5, JSON.stringify(L)); }
 R.arm.forEach((a, i) => {
   const nm = 'excavator ' + 'AB'[i];
   ok(`${nm}: calm arm at 120 Hz: swing under 95 deg/s and under 3 deg per sample, boom / stick / bucket under 0.05 rad per sample`, a.swingRate < 95 && a.swingDeg < 3 && a.joint.every(v => v < 0.05), `swing peak ${a.swingRate.toFixed(0)} deg/s (${a.swingDeg.toFixed(2)} deg per sample, range ${a.range.toFixed(0)} deg), per-sample joints ${a.joint.map(v => v.toFixed(4)).join(' ')} rad`);
@@ -256,7 +269,8 @@ R.arm.forEach((a, i) => {
 ok('mid step 3 (17 s): tint on, material streaming', R.mid.tint > 0.3 && R.mid.flowVis === true && R.mid.prog > 0.05 && R.mid.prog < 0.95, `prog ${f(R.mid.prog, 2)} tint ${f(R.mid.tint, 2)}`);
 if (R.band.over) {
   ok('band: for every t (0.25 s steps) the highest point of the site, machines, labels and sheet is below the heading bottom + 24 px', R.band.hi >= R.band.topLim - 0.5, `highest ${R.band.hi.toFixed(1)} px (${R.band.hiAt}) against limit ${R.band.topLim.toFixed(1)} (heading bottom ${R.band.hb.toFixed(1)})`);
-  ok('band: for every t the lowest point is above the cards top minus the controls reserve', R.band.lo <= R.band.botLim + 0.5, `lowest ${R.band.lo.toFixed(1)} px (${R.band.loAt}) against limit ${R.band.botLim.toFixed(1)} (cards ${R.band.cardTop.toFixed(1)} - reserve ${R.band.reserve})`);
+  ok('band: step 0 and the tilt (t < 7.5): site, sheet and machines at most 40 px behind the cards top edge (the drawing may run behind the glass)', R.band.loX <= R.band.cardTop + 40.5, `lowest ${R.band.loX.toFixed(1)} px (${R.band.loXAt}) against ${(R.band.cardTop + 40).toFixed(1)}`);
+  ok('band: from t = 7.5 (and labels at every t) the lowest point is above the cards top minus the controls reserve', R.band.lo <= R.band.botLim + 0.5, `lowest ${R.band.lo.toFixed(1)} px (${R.band.loAt}) against limit ${R.band.botLim.toFixed(1)} (cards ${R.band.cardTop.toFixed(1)} - reserve ${R.band.reserve})`);
 }
 ok('nothing leaves the site: machine boxes inside the boundary (+0.5 m), stream points and destinations inside', R.site.outM === 0 && R.site.outS === 0, `machine boxes out ${R.site.outM} ${R.site.outWho} (worst ${f(R.site.worstOut, 2)} m), stream points out ${R.site.outS} of ${R.site.np}`);
 ok('no NaN (camera, ground heights, uniforms, machines, line uniforms) over the loop', R.nan === 0, `nan ${R.nan}`);

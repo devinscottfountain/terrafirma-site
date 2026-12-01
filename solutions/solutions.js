@@ -7,7 +7,7 @@
 // The ground is a procedural survey point cloud lit by a low sun; the dig edits a persistent height field that the dots
 // and every machine read, so the hole stays for the page session and shows in all three views. No asset downloads.
 import { SITE, hF, hD, fieldGen, dotsGen, rectPoly } from './sol-terrain.js';
-import { PLAN } from './sol-plan-surf.js';
+import { PLAN, sstep } from './sol-plan-surf.js';
 import { createPlan, planCam } from './sol-plan.js';
 import { createPacer } from './sol-sched.js';
 import { seedRand } from './sol-rand.js';
@@ -442,8 +442,13 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     return k;
   }
   const sheetK = v => { const u = Math.min(1, v * 2); return u * u * (3 - 2 * u); };
-  function planFit(o, gain, sheet, mach) {
-    const yTb = PL.over ? PL.yT : 1 - 2 * SAFE.top, yBb = PL.over ? PL.yB : 2 * SAFE.bottom - 1, asp = cw / ch, pm = 2 * (PH ? 14 : 28) * sheet;   // the sheet's margin while it shows
+  // the drawing (step 0) may run behind the glass at the bottom: down to 40 px behind the top edge of the cards (overlay layout only). During the tilt (e: 0 to 1, the same eased
+  // number as the pitch) the bottom limit and the lens shift ease back to the normal band, so from the end of step 1 on everything is clear of the controls and the cards.
+  const planBandX = () => (PL.over && +SAFE.cards > 0 ? 2 * (SAFE.cards - 40 / ch) - 1 : PL.yB);
+  function planFit(o, gain, sheet, mach, e) {
+    e = Math.max(0, Math.min(1, (e - 0.3) / 0.7)); e = e * e * (3 - 2 * e);   // the band eases back in the second part of the tilt (so the width only grows)
+    const yTb = PL.over ? PL.yT : 1 - 2 * SAFE.top, yBn = PL.over ? PL.yB : 2 * SAFE.bottom - 1, yBb = yBn + (planBandX() - yBn) * (PL.over ? 1 - e : 0), asp = cw / ch, pm = 2 * (PH ? 14 : 28) * sheet;
+    if (PL.over && e < 1) o.sy = (yTb + planBandX()) / 2 + (base[0].sy - (yTb + planBandX()) / 2) * e;   // the drawing's centre is its band's centre; it glides to the finished shot's   // the sheet's margin while it shows
     const yT = yTb - (pm + 12) / ch, yB = yBb + (pm + 12) / ch, xl = (PL.over ? (PH ? 0.92 : 0.98) : asp >= 1.2 ? 0.72 : 0.92) - (pm + 12) / cw;
     o.dist = 300;
     for (let it = 0; it < 8; it++) o.dist *= Math.pow(planKeys(o, gain, mach, o.sy, yT, yB, xl), 0.9);
@@ -459,7 +464,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
       planA = { pitch: Math.PI / 2, fov: 14, yaw };
       const c = Object.assign(pose(), SHOT[0], { tx: PLAN.bx, ty: PLAN.yref, tz: PLAN.bz, yaw, pitch: PLAN_PITCH, fov: 22, dist: 300 });
       const yTb = PL.over ? PL.yT : 1 - 2 * SAFE.top, yBb = PL.over ? PL.yB : 2 * SAFE.bottom - 1; c.sy = (yTb + yBb) / 2;
-      planFit(c, PLAN.K, 0, 1); aim(fitCam, c);   // the finished shot: fitted at the band's middle, then slid so its own middle is the band's middle
+      planFit(c, PLAN.K, 0, 1, 1); aim(fitCam, c);   // the finished shot: fitted at the band's middle, then slid so its own middle is the band's middle
       let lo = 1e9, hi = -1e9; for (let i = 0; i < PLKh.length; i++) { fv.set(PLKn[i * 2], PLAN.yref + PLKh[i] * PLAN.K, PLKn[i * 2 + 1]).project(fitCam); lo = Math.min(lo, fv.y); hi = Math.max(hi, fv.y); }
       for (let i = 0; i < PLKm.length; i += 3) { const x = PLKm[i], z = PLKm[i + 1]; fv.set(x, PLAN.yref + (hF(x, z) - PLAN.yref) * PLAN.K + PLKm[i + 2], z).project(fitCam); hi = Math.max(hi, fv.y); }
       c.sy += (yTb + yBb) / 2 - (lo + hi) / 2;
@@ -538,7 +543,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     return out;
   }
   function target(m, dt) {
-    if (m === 0) { const q = plan.st; return planFit(planCam(q, planA, base[0], live[0]), Math.max(q.gain, PLAN.K * q.cam), sheetK(q.sheet), Math.min(1, q.mach * 6)); }   // Planning: the sequence's own camera (drawing -> 3D plan shot -> slow orbit)
+    if (m === 0) { const q = plan.st; return planFit(planCam(q, planA, base[0], live[0]), Math.max(q.gain, PLAN.K * q.cam), sheetK(q.sheet), Math.min(1, q.mach * 6), q.cam); }   // Planning: the sequence's own camera (drawing -> 3D plan shot -> slow orbit)
     const o = Object.assign(live[m], base[m]);
     if (m === 1) {
       const T = dig.telemetry(tel);
@@ -692,7 +697,8 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
       for (let i = 0; i < PLH.labels.length; i++) { const Lb = PLH.labels[i]; Lb.a = project(Lb.x, plan.dispAt(Lb.x, Lb.z), Lb.z, Lb.p) && Lb.p[1] > PL.top * ch + 14 && Lb.p[1] < (1 - PL.bottom) * ch - 6 ? 1 : 0; }
     }
     const T = PLH.target, gy = PLAN.yref + (plan.level - PLAN.yref) * S.gain;
-    T.a = S.target * f > 0.01 && project(PLAN.bx, gy + 0.1, PLAN.bz - PLAN.bhz, T.p) && T.p[1] > PL.top * ch + 4 && T.p[1] < (1 - PL.bottom) * ch - 52 ? S.target * f : 0;   // the label hangs off the plane's back edge
+    const tl = S.target * f * (1 - sstep(0, 0.6, S.tau));   // the label goes with the volume labels at the start of Simulate (the plane's outline stays)
+    T.a = tl > 0.01 && project(PLAN.bx, gy + 0.1, PLAN.bz - PLAN.bhz, T.p) && T.p[1] > PL.top * ch + 4 && T.p[1] < (1 - PL.bottom) * ch - 52 ? tl : 0;   // the label hangs off the plane's back edge
     const on = plan.prepped && S.labels * f > 0.01;
     const Zc = PLZ[0], Zf = PLZ[1];
     Zc.a = on && project(V.cx, plan.dispAt(V.cx, V.cz) + 0.6, V.cz, Zc.p) ? S.labels * f : 0;

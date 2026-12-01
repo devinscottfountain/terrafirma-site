@@ -113,7 +113,7 @@ export function dotMaterial(THREE, U, { cull = false } = {}) {
         // plan: calm light (no hillshade on the flat drawing), tinted where the surface is off target: cut (above) in the cut colour,
         // fill (below) in the fill colour, deeper for more to move, neutral within the tolerance
         float lamP = mix(.5, lam, smoothstep(0., .5, uPlanB.y)), aT = abs(cfc);
-        float tintA = uPlanA.z*smoothstep(${PLAN.tol.toFixed(3)}, ${(PLAN.tol * 3).toFixed(3)}, aT)*(.6 + .4*smoothstep(.1, 1.4, aT));
+        float tintA = planIn(p)*uPlanA.z*smoothstep(${PLAN.tol.toFixed(3)}, ${(PLAN.tol * 3).toFixed(3)}, aT)*(.6 + .4*smoothstep(.1, 1.4, aT));
         vec3 cPlan = mix(alb*(.36 + .34*lamP)*mix(.8, 1., uPlanB.y), (cfc > 0. ? uPCut : uPFill)*(1.1 + 1.1*smoothstep(.1, 1.6, aT) + .4*lamP), tintA);
         // exec: lit ground, a touch brighter so the whole site reads
         vec3 cExec = lit*1.18;
