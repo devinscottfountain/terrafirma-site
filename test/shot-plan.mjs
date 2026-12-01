@@ -1,5 +1,5 @@
 // shot-plan.mjs: contact sheets of the Planning sequence (software GL, so a look at composition and colour, not timing).
-//   node test/shot-plan.mjs            -> test/out/plan/plan-desktop.png (12 frames, 1440 x 900 stage), plan-phone.png (6 frames, 390 x 844), plan-switch.png (Planning at 16 s -> Execution, 4 frames)
+//   node test/shot-plan.mjs            -> test/out/plan/plan-desktop.png (12 frames, 1440 x 900 stage), plan-phone.png (6 frames, 390 x 844), plan-switch.png (Planning at 16 s -> Execution, 4 frames), plan-transition.png (t = 0 to 7.5, 12 frames), plan-simulate.png (the simulate step, 12 frames)
 // Needs ImageMagick (montage). Each frame has its time and step name burned in (top left).
 import { launch, serve, ORIGIN } from './lib-route.mjs';
 import { execFileSync } from 'node:child_process';
@@ -19,7 +19,9 @@ async function boot(browser, layout, vp) {
   await page.waitForFunction(() => window.TFSolutions && window.TFSolutions.warmed, null, { timeout: 300000 });
   await page.evaluate(() => { document.getElementById('solutions').scrollIntoView(); }); await page.waitForTimeout(400);
   await page.evaluate(() => { const S = window.TFSolutions.sol; S.stop(); S.setMode(0, true); S.renderNow(1 / 60, 3);
-    const d = document.createElement('div'); d.id = 'burn'; d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:99;font:600 13px ui-monospace,monospace;color:#fff;background:rgba(200,40,40,.85);padding:3px 8px;border-radius:3px'; document.body.appendChild(d); });
+    const d = document.createElement('div'); d.id = 'burn'; d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:99;font:600 13px ui-monospace,monospace;color:#fff;background:rgba(200,40,40,.85);padding:3px 8px;border-radius:3px'; document.body.appendChild(d);
+    // a stand-in for the Planning controls panel (the real one is not on the test page): a glass bar in the reserve above the cards, so the overlap with the drawing can be judged
+    const sec = document.getElementById('solutions'), cards = [...sec.querySelectorAll('.tabs button')]; if (cards.length && innerWidth > 991) { const top = Math.min(...cards.map(b => b.getBoundingClientRect().top)), p = document.createElement('div'); p.style.cssText = `position:fixed;left:50%;transform:translateX(-50%);width:min(720px,60vw);top:${top - 104}px;height:88px;z-index:50;background:rgba(20,24,30,.55);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.14);border-radius:12px;color:#aab;font:11px ui-monospace,monospace;padding:12px 16px;box-sizing:border-box`; p.textContent = 'PLANNING CONTROLS (stand-in)'; document.body.appendChild(p); } });
   return page;
 }
 const frame = async (page, file, text) => { await page.evaluate(t => { document.getElementById('burn').textContent = t; }, text); await page.waitForTimeout(120); await page.screenshot({ path: file }); };
@@ -31,6 +33,13 @@ const browser = await launch();
   const page = await boot(browser, 'stage', { width: 1440, height: 900 }), files = [];
   for (const t of [0.4, 1.2, 2.4, 3.5, 5, 7, 8.5, 11, 13.5, 16, 19, 21.4]) { const step = await stamp(page, t), f = path.join(tmp, `d-${t}.png`); await frame(page, f, `t = ${t.toFixed(1)} s   step ${NAMES[step]}`); files.push(f); }
   sheet(files, 3, 720, path.join(OUT, 'plan-desktop.png')); await page.context().close();
+}
+{ // the drawing to the terrain (t = 0 to 7.5: the sheet, the tilt, the rise) and the simulate step (12.5 to 21.5): 12 frames each
+  const page = await boot(browser, 'stage', { width: 1440, height: 900 });
+  for (const [name, t0, t1] of [['plan-transition.png', 0, 7.5], ['plan-simulate.png', 12.6, 21.4]]) {
+    const files = []; for (let k = 0; k < 12; k++) { const t = t0 + (t1 - t0) * k / 11, step = await stamp(page, t), f = path.join(tmp, `${name}-${k}.png`); await frame(page, f, `t = ${t.toFixed(2)} s   step ${NAMES[step]}`); files.push(f); }
+    sheet(files, 3, 720, path.join(OUT, name)); }
+  await page.context().close();
 }
 { // phone: 6 frames
   const page = await boot(browser, 'phone', { width: 390, height: 844 }), files = [];
@@ -46,4 +55,4 @@ const browser = await launch();
   sheet(files, 3, 720, path.join(OUT, 'plan-switch.png')); await page.context().close();
 }
 await browser.close();
-console.log('wrote', ['plan-desktop.png', 'plan-phone.png', 'plan-switch.png'].map(f => path.join(OUT, f)).join('\n      '));
+console.log('wrote', ['plan-desktop.png', 'plan-transition.png', 'plan-simulate.png', 'plan-phone.png', 'plan-switch.png'].map(f => path.join(OUT, f)).join('\n      '));

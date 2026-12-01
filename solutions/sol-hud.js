@@ -232,7 +232,7 @@ export function createHud(host, words, pal, { phone = false, prMax = 2 } = {}) {
     }
   }
 
-  // planning (sol-plan.js): the sheet on the flat drawing (a double border inside the safe band and a title block bottom right), the
+  // planning (sol-plan.js): the sheet on the flat drawing (a double border inside the safe band and a title block top right), the
   // target-grade label with a leader to the target pad, and the cut / fill labels with their volumes. Text is words (data-sol-plan-*), already upper case
   // in the state (no string work per frame).
   function plan(S, a) {
@@ -242,7 +242,7 @@ export function createHud(host, words, pal, { phone = false, prMax = 2 } = {}) {
       g.lineWidth = 1; g.strokeStyle = rgba(pal.accent, 0.5 * sa); g.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0, y1 - y0);
       g.strokeStyle = rgba(pal.accent, 0.22 * sa); g.strokeRect(x0 + 6.5, y0 + 6.5, x1 - x0 - 12, y1 - y0 - 12);
       const fs = phone ? 12 : 11, fm = phone ? 12 : 10; g.font = `600 ${fs}px ${sans}`; const w1 = g.measureText(S.title).width; g.font = `400 ${fm}px ${FONT_MONO}`; const w2 = g.measureText(S.sub).width;
-      const bw = Math.max(w1, w2) + 24, bh = 44, bx = x1 - 6 - bw, by = y1 - 6 - bh;
+      const bw = Math.max(w1, w2) + 24, bh = 44, bx = x1 - 6 - bw, by = y0 + 6;   // top right, inside the sheet (the bottom may run behind the controls panel and the cards)
       g.fillStyle = rgba('#0b0f14', 0.55 * sa); g.fillRect(bx, by, bw, bh);
       g.strokeStyle = rgba(pal.accent, 0.5 * sa); g.strokeRect(bx + 0.5, by + 0.5, bw, bh);
       text(S.title, bx + 12, by + 19, fs, rgba(pal.accent, 0.95 * sa), { font: sans, weight: 600 });

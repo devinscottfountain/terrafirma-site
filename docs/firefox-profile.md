@@ -9,6 +9,17 @@ Test pages: Home on the published site (or `test/home.html`, `test/film.html`) i
 4. Also read the live number without recording: `about:support` (Graphics: WebRender, Compositing, WebGL renderer, GPU process) and paste it in the sheet once per machine. On Windows note the display scale (100, 125, 150 percent).
 5. Console with `?gov=log`: copy the `[film perf]` and `[sol perf]` lines (tier changes, median interval, `coarse true` means the timer is quantised).
 
+## Capture the film compile log (Windows Firefox, shader stalls)
+1. Open the site with `?gov=log` added (for example `https://<site>/?gov=log`). Add `&par=0` in Chrome or Edge to see the same path there. Open the console (F12), tick Persist Logs, filter on `film`.
+2. Leave the page alone for 30 s after the loader goes (the late phases wait for 400 ms of quiet), then scroll to the film and on to the footer.
+3. Copy every `[film warm]` line and every `[film perf]` line. Check these in particular:
+   - `<phase> slow <ms> ms  <name>  <defines>`: up to 6 per phase; the top line is the program that blocked the main thread.
+   - `<phase> start <t> ms  canvas on screen / off screen  scrolled-500ms yes / no`: whether a phase ran while the user was looking or scrolling.
+   - `colony build chunk` lines (they include the programs each chunk compiled) and the `new` lines after each throwaway draw.
+   - the phase summary: programs, longest slice, how many slices started within 500 ms of input, `idle-gated`.
+4. Then repeat with `&ffcheap=1`, then `&ffcheap=2`, and paste the same lines plus whether the stalls moved. Level 2 changes the picture (hard shadow edges, less terrain and cloud detail), so say if it is acceptable.
+5. The X3577 `isnan` warnings and the two lazy-initialization texture warnings should be gone; paste any that remain.
+
 ## Flip in this order (one change at a time, then stack the ones that helped)
 | # | URL / change | Isolates |
 | --- | --- | --- |

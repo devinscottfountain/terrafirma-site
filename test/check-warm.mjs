@@ -13,6 +13,6 @@ await page.goto(`${ORIGIN}/test/film.html?${QS}`, { waitUntil: 'load' });
 await page.waitForFunction(() => window.__ready, null, { timeout: 600000 });
 let last = -1, flat = 0; for (let i = 0; i < 120 && flat < 12; i++) { await page.waitForTimeout(500); const n = await page.evaluate(() => window.TFFilm.film.renderer.info.programs.length); flat = n === last ? flat + 1 : 0; last = n; }
 const r = await page.evaluate(() => ({ ready: window.__ready, atReady: window.__pr, lt: window.__lt }));
-console.log(logs.join('\n')); console.log(JSON.stringify({ readyMs: r.ready, programsAtReady: r.atReady, programsAfterColony: last, longTasksMs: r.lt.map(x => x[1]) }));
-if (r.atReady !== 52 && process.env.EXPECT_PROGRAMS) process.exitCode = 1;
+console.log(logs.join('\n')); console.log(JSON.stringify({ readyMs: r.ready, programsAtReady: r.atReady, programsAfterColony: last, longTasksMs: r.lt.map(x => x[1]), longAt: r.lt.filter(x => x[1] > 300) }));
+if (r.atReady !== 51 && process.env.EXPECT_PROGRAMS) process.exitCode = 1;
 await browser.close();

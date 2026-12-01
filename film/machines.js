@@ -57,7 +57,8 @@ export function createMachines({ THREE, group, D = 4, only = null, envMap = null
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + mDust*.4 + mRust*.3 + mGr*.1, 0., 1.);')
         .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= 1. - max(mDust, mRust);');
     };
-    m.customProgramCacheKey = () => (gs ? 'tfmachg-' : 'tfmach-') + key; return m;
+    // the patch is the same for every grime material, so the program only differs by what three itself keys on (the env map): paint and metal compile once. `key` stays for reading
+    m.customProgramCacheKey = () => (gs ? 'tfmachg-' : 'tfmach-') + (m.envMap ? 'env' : 'plain'); return m;
   };
   const S = o => new THREE.MeshStandardMaterial({ vertexColors: true, ...(transparent ? { transparent: true } : {}), ...o });
   const MAT = {

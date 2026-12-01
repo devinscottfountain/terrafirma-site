@@ -7,6 +7,7 @@ import { createColonyLife } from './machines.js';
 import { easeOut, sstep, snapShadow } from './util.js';
 import { JEZ_GROUND_GLSL } from './sky.js';
 import { loadTex } from '../kit/bitmap.js';
+import { FFCHEAP, PAR_OK } from '../env.js';
 
 export const COL = { x: 0, y: -6000, z: 0 };   // far below the solar system, inside its own sky dome
 export const ARRIVE = 0.1, ROCK_SITES = { land: [[55, -150], [15, -168]], build: [-25, -100] };
@@ -22,6 +23,8 @@ float fbm(vec3 p){float v=0.,a=.5;for(int i=0;i<5;i++){v+=a*n3(p);p*=2.03;a*=.5;
 // env: { THREE, renderer, scene, cam, planets, sunLight, ambient, hemi, files: { dtm, dtmN, hiBump, ctxBump }, HIGH, lateRockets(rockets), lodPath() -> [Vector3] }
 export function createColony({ THREE, renderer, scene, cam, planets, sunLight, ambient, hemi, files, HIGH, lateRockets, lodPath }) {
 const COLV = new THREE.Vector3(COL.x, COL.y, COL.z); // COL (module level) is plain numbers, COLV the Vector3
+// ?ffcheap=2, no parallel compile only: 4 noise octaves in place of 5 in the terrain and the sky dome (the fifth adds 1/32 of the amplitude: a little fine regolith grain). Same program count, a shorter unrolled body.
+const OCT = FFCHEAP >= 2 && !(PAR_OK && renderer.extensions.has('KHR_parallel_shader_compile')) ? 4 : 5, NZ = OCT === 5 ? NOISE : NOISE.replace('for(int i=0;i<5;i++)', 'for(int i=0;i<4;i++)');
 const DN = files.dtmN || 512; // DTM texels per half side (512 high, 256 low): baked into the terrain program, one per tier
 const colony = new THREE.Group(); colony.position.copy(COLV); colony.visible = false; scene.add(colony);
 // sun shadow: orthographic box fitted around the colony (radius ~350 plus the solar farm). The map is wider than tall because a low sun
@@ -118,13 +121,13 @@ const JF = 'const float JF0=3300., JF1=4400.;\n';
           vec3 objectTangent = vec3( tangent.xyz );
         #endif`)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.y+=terrH(position.xz)-dot(position.xz,position.xz)/(2.*3389500.); vTP=transformed;'); // curvature: the dome ground is the planet sphere
-    sh.fragmentShader = JF + TERR_GL + '\nvarying vec3 vTP; varying vec3 vTN;\nuniform vec3 uJSun, uJOrigin; uniform float uJK, uJAmb;\n' + NOISE + JEZ_GROUND_GLSL + `
+    sh.fragmentShader = JF + TERR_GL + '\nvarying vec3 vTP; varying vec3 vTN;\nuniform vec3 uJSun, uJOrigin; uniform float uJK, uJAmb;\n' + NZ + JEZ_GROUND_GLSL + `
       // greyscale orbital images -> height for shading only
       float bumpL(vec2 p){ float a=uOn.y*(1.-smoothstep(640.,790.,max(abs(p.x),abs(p.y)))), b=uOn.z*(1.-smoothstep(5000.,5900.,max(abs(p.x),abs(p.y))));
         float hb=texture2D(tCtx,vec2(p.x/12000.+.5,.5-p.y/12000.)).r, ha=texture2D(tHi,vec2(p.x/1600.+.5,.5-p.y/1600.)).r;
         return mix(.5,mix(hb,ha,a),max(a,b)); }
       // fbm with each octave faded to its mean once it nears a pixel (fw = base-octave cycles per pixel): no far shimmer
-      float fbmBL(vec3 p, float fw){ float v=0.,a=.5; for(int i=0;i<5;i++){ float k=1.-smoothstep(.3,.6,fw); v+=a*(k>0.? mix(.5,n3(p),k) : .5); p*=2.03; fw*=2.03; a*=.5; } return v; }
+      float fbmBL(vec3 p, float fw){ float v=0.,a=.5; for(int i=0;i<${OCT};i++){ float k=1.-smoothstep(.3,.6,fw); v+=a*(k>0.? mix(.5,n3(p),k) : .5); p*=2.03; fw*=2.03; a*=.5; } return v; }
       vec3 tA; float tR;
     ` + sh.fragmentShader
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -169,7 +172,7 @@ const skyU = { sunDir: { value: new THREE.Vector3() }, night: { value: 0 } };
 const colSky = new THREE.Mesh(new THREE.SphereGeometry(7000, 48, 24), new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false, uniforms: skyU,
   vertexShader: `varying vec3 vD; void main(){ vD=normalize(position); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-  fragmentShader: `uniform vec3 sunDir; uniform float night; varying vec3 vD; ${NOISE}
+  fragmentShader: `uniform vec3 sunDir; uniform float night; varying vec3 vD; ${NZ}
   void main(){ float e=clamp(vD.y,0.,1.), sd=max(dot(vD,sunDir),0.);
     vec3 dayC=mix(vec3(0.78,0.54,0.36),vec3(0.36,0.22,0.15),pow(e,0.6));
     vec3 duskC=mix(vec3(0.2,0.14,0.13),vec3(0.015,0.015,0.03),pow(e,0.45));

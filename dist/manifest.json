@@ -5,7 +5,7 @@
     "static": [],
     "dynamic": [
       {
-        "file": "chunks/mount-UFGAD3IZ.js",
+        "file": "chunks/mount-GYWT56KG.js",
         "bytes": 4855
       },
       {
@@ -25,24 +25,24 @@
         "bytes": 7457
       },
       {
-        "file": "chunks/film-ON5HEYVX.js",
-        "bytes": 331865
+        "file": "chunks/film-L7W25TOF.js",
+        "bytes": 338118
       },
       {
         "file": "chunks/chunk-76JC7EWI.js",
         "bytes": 3228
       },
       {
-        "file": "chunks/chunk-RIHXCPB6.js",
+        "file": "chunks/chunk-ESPVG2UW.js",
         "bytes": 22697
       },
       {
-        "file": "chunks/chunk-BUZE45HZ.js",
-        "bytes": 644
+        "file": "chunks/chunk-NHIQGXSA.js",
+        "bytes": 710
       },
       {
-        "file": "chunks/chunk-XLAB3GI6.js",
-        "bytes": 60500
+        "file": "chunks/chunk-QFJDWQMK.js",
+        "bytes": 60523
       },
       {
         "file": "chunks/chunk-4C5RVMER.js",
@@ -97,8 +97,8 @@
         "bytes": 32186
       },
       {
-        "file": "chunks/solutions-3VDSSBS5.js",
-        "bytes": 258484
+        "file": "chunks/solutions-TLUL3CNH.js",
+        "bytes": 263923
       }
     ]
   },
@@ -121,12 +121,12 @@
     ],
     "dynamic": [
       {
-        "file": "chunks/mission3d-QHCPPWUN.js",
+        "file": "chunks/mission3d-XZLPKHHQ.js",
         "bytes": 25001
       },
       {
-        "file": "chunks/chunk-XLAB3GI6.js",
-        "bytes": 60500
+        "file": "chunks/chunk-QFJDWQMK.js",
+        "bytes": 60523
       },
       {
         "file": "chunks/chunk-4C5RVMER.js",
@@ -141,8 +141,8 @@
         "bytes": 2090
       },
       {
-        "file": "chunks/chunk-BUZE45HZ.js",
-        "bytes": 644
+        "file": "chunks/chunk-NHIQGXSA.js",
+        "bytes": 710
       },
       {
         "file": "chunks/meshopt_decoder.module-ALZ54NRV.js",
@@ -153,11 +153,11 @@
         "bytes": 44867
       },
       {
-        "file": "chunks/footer3d-ZEWRNW3W.js",
+        "file": "chunks/footer3d-N74GXSTN.js",
         "bytes": 164
       },
       {
-        "file": "chunks/chunk-RIHXCPB6.js",
+        "file": "chunks/chunk-ESPVG2UW.js",
         "bytes": 22697
       },
       {
