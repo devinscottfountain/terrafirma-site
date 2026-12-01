@@ -55,11 +55,10 @@ if (which === 'desktop' || which === 'all') await sheet('desktop', { width: 1440
   await seek(flightEnd(2) + 0.3); await step(50); await snap('3 of 5 assigned');
   await seek(flightEnd(4) + 0.5); await step(70); await snap('all five assigned');
   const T0 = T_SCHED + 5 * T_ROW;
-  await seek(T0 + 0.3 * T_RUN); await step(2); await snap('run p 0.3');
-  await seek(T0 + 0.8 * T_RUN); await step(2); await snap('run p 0.8');
+  for (const pr of [0, 0.12, 0.25, 0.4, 0.55, 0.7, 0.85, 1]) { await seek(T0 + pr * T_RUN); await step(2); await snap('run p ' + pr); }   // the truck loop and the dozer and roller travel
   // focus: hover the dozer's row (the UI sends tf:solutions-focus), then move away
-  const row = page.locator('[data-sol-task="dozer"]'); await row.hover(); await page.waitForTimeout(300); await step(40); await snap('focus on the dozer (row hovered)');
-  await page.mouse.move(900, 700);
+  await page.evaluate(() => document.querySelector('[data-sol-task="dozer"]').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }))); await page.waitForTimeout(300); await step(40); await snap('focus on the dozer (row hovered)');
+  await page.evaluate(() => document.querySelector('[data-sol-task="dozer"]').dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' })));
   // switch to Execution: four frames across the flight
   await page.click('[data-tab="execution"]'); await page.waitForTimeout(200);
   for (let i = 0; i < 4; i++) { await step(i === 0 ? 8 : 18); await snap(`to Execution ${i + 1} / 4`, 150); }

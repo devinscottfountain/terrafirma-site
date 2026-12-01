@@ -18,7 +18,22 @@
   --_spacing---1:.0625rem;--_spacing---2:.125rem;--_spacing---4:.25rem;--_spacing---8:.5rem;--_spacing---12:.75rem;--_spacing---16:1rem;
   --_spacing---20:1.25rem;--_spacing---24:1.5rem;--_spacing---32:2rem;--_spacing---40:2.5rem;--_spacing---48:3rem;--_spacing---64:4rem;
   --_color---black:#000;--_color---text:#f4efe6;--_color---white:#fff;--_color---surface:#0b0a09;--_color---neutral--900:#161412;--_color---brand--300:#e8743b;--_color---ring:#e8743b;
+  --_color---solutions--task-dig:#cfe6ff;--_color---solutions--task-truck1:#9ccbff;--_color---solutions--task-truck2:#6aaeff;--_color---solutions--task-dozer:#3f8cf5;--_color---solutions--task-roller:#2a66d9;--_color---solutions--cut:#e5332a;--_color---solutions--fill:#2f7bff;
 }
+/* Webflow base: border-box, tag margins 0 */
+*,*::before,*::after{box-sizing:border-box}p,ol{margin:0}
+/* utility shim: exactly the Fountwind classes used by webflow/solutions-ui.html, from tokens */
+.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}
+.items-center{align-items:center}.justify-between{justify-content:space-between}.justify-center{justify-content:center}.self-start{align-self:flex-start}.self-stretch{align-self:stretch}
+.gap-8{gap:var(--_spacing---8)}.gap-12{gap:var(--_spacing---12)}.gap-16{gap:var(--_spacing---16)}.gap-x-8{column-gap:var(--_spacing---8)}.gap-x-16{column-gap:var(--_spacing---16)}.gap-x-24{column-gap:var(--_spacing---24)}.gap-y-4{row-gap:var(--_spacing---4)}.gap-y-8{row-gap:var(--_spacing---8)}
+.relative{position:relative}.absolute{position:absolute}.inset-0{inset:0}.z-10{z-index:10}
+.width-full{width:100%}.h-16{height:var(--_spacing---16)}.min-h-32{min-height:var(--_spacing---32)}.min-w-0{min-width:0}.max-w-full{max-width:100%}.size-12{width:var(--_spacing---12);height:var(--_spacing---12)}
+.p-0{padding:0}.p-16{padding:var(--_spacing---16)}.px-4{padding-inline:var(--_spacing---4)}.px-12{padding-inline:var(--_spacing---12)}.py-4{padding-block:var(--_spacing---4)}.m-0{margin:0}
+.border{border:1px solid currentColor}.border-t{border-top:1px solid currentColor}.border-white-10{border-color:color-mix(in srgb,var(--_color---white) 10%,transparent)}
+.font-mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace}.text-12{font-size:var(--_spacing---12);line-height:1.5}.font-medium{font-weight:500}.leading-none{line-height:1}.leading-tight{line-height:1.25}
+.tracking-widest{letter-spacing:.1em}.uppercase{text-transform:uppercase}.text-center{text-align:center}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.whitespace-nowrap{white-space:nowrap}
+.text-muted{color:color-mix(in srgb,var(--_color---text) 64%,transparent)}.text-text{color:var(--_color---text)}
+.overflow-hidden{overflow:hidden}.pointer-events-none{pointer-events:none}.pointer-events-auto{pointer-events:auto}.cursor-pointer{cursor:pointer}
 html,body{margin:0;background:#000;color:#fff;font:16px/1.4 system-ui,sans-serif}
 .pre,.post{height:120vh;background:#000}
 .sol{position:relative;overflow:hidden;padding:96px 0}
@@ -62,8 +77,8 @@ html.lay-phone .tabs button{padding:16px;backdrop-filter:blur(16px) saturate(1.2
   <div class="stage" id="solutions-stage" data-three-mount="solutions" aria-hidden="true"></div>
   <div class="container">
     <h2>Advancing construction with human-in-the-loop autonomy through Planning, Orchestration, and Operation</h2>
-    <div data-ui-slot></div>
     <div class="spacer" data-solutions-spacer></div>
+    <div data-ui-slot></div>
     <div class="tabs" data-tabs="solutions">
       <button data-tab-card data-tab="planning" aria-selected="false">PLANNING<br>Mission Planner</button>
       <button data-tab-card data-tab="orchestration" aria-selected="false">ORCHESTRATION<br>Mission Control</button>

@@ -92,6 +92,17 @@ const chip = await page.evaluate(async () => {
   }
   return out;
 });
+// a truck that has driven off the stage: screenOf is not visible, its link line in the page is hidden and its chip is not drawn. Seek the UI's timeline into the run
+// (T_SCHED 3 + 5 rows x 1.6 = 11 s, run 7 s) and look at truck 1 where it is off the canvas.
+const gone = await page.evaluate(async () => {
+  const sleep = ms => new Promise(r => setTimeout(r, ms)), tl = window.gsap.globalTimeline.getChildren(false, false, true).find(t => t.repeat() === -1), res = [];
+  tl.pause(); tl.time(0, true);
+  const lines = Array.from(document.querySelectorAll('[data-sol-fly] line'));
+  for (let pr = 0.3; pr <= 0.75; pr += 0.03) { tl.time(11 + pr * 7, false); await sleep(450); const o = window.tfSolutions.screenOf('truck1'); res.push({ p: pr, vis: o.visible, line: lines[1] ? lines[1].style.display : '?' }); }
+  return res;
+});
+const offs = gone.filter(g => !g.vis);
+ok('truck 1 off the stage: screenOf not visible, its link line hidden (and it is visible again before and after)', offs.length >= 1 && offs.every(g => g.line === 'none') && gone[0].vis, JSON.stringify(gone.map(g => [g.p.toFixed(2), g.vis ? 1 : 0, g.line])));
 const e = E.e, first5 = e.assigns.slice(0, 5), f1 = v => (Number.isFinite(v) ? v.toFixed(1) : String(v));
 const order = first5.map(a => a.key).join(','), want = E.rowsDom.map(r => r.key).join(',');
 ok('five assigns reach the scene, in the Gantt row order, with the row task name as label', first5.length === 5 && order === want && first5.every((a, i) => a.label === E.rowsDom[i].name), `got ${order} want ${want}`);
