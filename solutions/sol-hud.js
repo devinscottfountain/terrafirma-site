@@ -2,7 +2,7 @@
 // pointer-events none). Numbers are live data; every word comes from `words` (data-* attributes, see README).
 const FONT_MONO = 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace';
 
-export function createHud(host, words, pal, { phone = false, prMax = 2 } = {}) {
+export function createHud(host, words, pal, { phone = false, prMax = 2, onStop = null } = {}) {
   const cv = document.createElement('canvas');
   cv.setAttribute('aria-hidden', 'true');
   cv.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;display:block;pointer-events:none';
@@ -58,10 +58,35 @@ export function createHud(host, words, pal, { phone = false, prMax = 2 } = {}) {
   }
   let s0t = 0;
 
+  // the Stop control: a real button (focusable, named) over the stage, shown only while a dig runs or is queued. If the page has its own
+  // [data-sol-stop] we use that and make none; either way we only toggle it and hand its click to onStop.
+  const pageBtn = host.ownerDocument.querySelector('[data-sol-stop]'), btn = pageBtn || host.ownerDocument.createElement('button');
+  let stopOn = null, stopLabel = '', stopBottom = -1;
+  if (!pageBtn) {
+    btn.type = 'button'; btn.setAttribute('data-sol-stop-auto', '');
+    // 40 px tall (8 px grid), 16 px side padding, the HUD's own font; colours are the scene's (the --sol-* palette)
+    btn.style.cssText = `position:absolute;right:16px;bottom:96px;z-index:3;display:none;box-sizing:border-box;height:40px;padding:0 16px;margin:0;cursor:pointer;pointer-events:auto;border-radius:4px;`
+      + `font:500 12px/16px ${sans};letter-spacing:.08em;text-transform:uppercase;color:${pal.accent};background:rgba(0,0,0,.56);border:1px solid ${rgba(pal.accent, 0.6)};-webkit-tap-highlight-color:transparent;touch-action:manipulation`;
+    btn.addEventListener('focus', () => { if (btn.matches(':focus-visible')) btn.style.outline = `2px solid ${pal.accent}`; btn.style.outlineOffset = '2px'; });
+    btn.addEventListener('blur', () => { btn.style.outline = 'none'; });
+    host.appendChild(btn);
+  }
+  btn.hidden = true;
+  const stopClick = e => { e.preventDefault(); if (onStop) onStop(); };
+  const stopDown = e => e.stopPropagation();   // a press on the control must not start a drag on the stage under it
+  btn.addEventListener('click', stopClick); btn.addEventListener('pointerdown', stopDown); btn.addEventListener('touchstart', stopDown, { passive: true });
+  function stopBtn(on, label, safe) {
+    if (on !== stopOn) { stopOn = on; btn.hidden = !on; if (!pageBtn) btn.style.display = on ? 'inline-flex' : 'none'; btn.setAttribute('aria-hidden', on ? 'false' : 'true'); }
+    if (label !== stopLabel) { stopLabel = label; if (!pageBtn) { btn.setAttribute('aria-label', label); btn.textContent = label; } else if (!btn.getAttribute('aria-label') && !btn.textContent.trim()) btn.setAttribute('aria-label', label); }   // (the page's own control keeps its own name; one with none gets ours)
+    if (!pageBtn && on && safe) {   // level with the readout and the hint: the bottom of the safe band, on the right, on the 8 px grid
+      const b = Math.round(((safe.bottom || 0) * H + 8) / 8) * 8; if (b !== stopBottom) { stopBottom = b; btn.style.bottom = b + 'px'; btn.style.alignItems = 'center'; }
+    }
+  }
+
   // the zone being drawn: a 6 px dot on every corner, the first one ringed (14 px) when a click there would close it, and a
   // small cross where the next corner would go
   function zone(Z, a) {
-    if (!Z || !Z.n) return;
+    if (!Z || !(Z.n || Z.dim)) return;
     const col = pal.zone || pal.fill, P = Z.pts;
     g.fillStyle = rgba(col, 0.95 * a);
     for (let i = 0; i < Z.n; i++) if (Z.ok[i]) { g.beginPath(); g.arc(P[i * 2], P[i * 2 + 1], i === 0 && Z.n > 2 ? 4 : 3, 0, Math.PI * 2); g.fill(); }
@@ -77,6 +102,11 @@ export function createHud(host, words, pal, { phone = false, prMax = 2 } = {}) {
         g.beginPath(); g.arc(x, y, 6 + (strong ? 19 : 13) * k, 0, Math.PI * 2); g.stroke();
       }
       if (strong) { g.lineWidth = 1.5; g.strokeStyle = rgba(col, 0.6 * a); g.beginPath(); g.arc(x, y, 11, 0, Math.PI * 2); g.stroke(); }
+    }
+    if (Z.dim) {   // width x length of the rectangle being dragged: a small plate over its middle
+      const [x, y] = Z.dp, fs = phone ? 12 : 11; g.font = `500 ${fs}px ${FONT_MONO}`; const w = g.measureText(Z.dim).width + 16;
+      g.fillStyle = `rgba(0,0,0,${(0.56 * a).toFixed(3)})`; g.fillRect(x - w / 2, y - 12, w, 24);
+      text(Z.dim, x, y + 4, fs, rgba(pal.accent, 0.95 * a), { align: 'center' });
     }
     if (Z.hov) {
       const [x, y] = Z.h; g.lineWidth = 1; g.strokeStyle = rgba(col, 0.8 * a);
@@ -120,6 +150,7 @@ export function createHud(host, words, pal, { phone = false, prMax = 2 } = {}) {
     const k = a * T.a, [x, y] = T.p, col = pal.zone || pal.fill;
     text(T.label.toUpperCase(), x, y - 4, phone ? 12 : 10.5, rgba(col, 0.95 * k), { font: sans, weight: 600, align: 'center' });
     text(T.value, x, y + 11, phone ? 12 : 10.5, rgba(pal.accent, 0.8 * k), { align: 'center' });
+    if (T.dim) text(T.dim, x, y + 26, phone ? 12 : 10.5, rgba(pal.accent, 0.6 * k), { align: 'center' });
   }
 
   // the dig: click markers, ghost path, reticle on the bucket teeth, a grade ladder beside it, the autopilot readout, the hint
@@ -267,7 +298,7 @@ export function createHud(host, words, pal, { phone = false, prMax = 2 } = {}) {
   let s0p = null;
 
   return {
-    canvas: cv, resize, tagOut, hintBox, get redraws() { return redraws; },
+    canvas: cv, resize, tagOut, hintBox, stopBtn, get redraws() { return redraws; },
     draw(s) {
       const any = s.wDig > 0.01 || s.wExec > 0.01 || s.wPlan > 0.01;
       if (!any) { if (!blank) { g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height); blank = true; } return; }
@@ -280,7 +311,7 @@ export function createHud(host, words, pal, { phone = false, prMax = 2 } = {}) {
       if (s.wPlan > 0.01 && s.plan) { s0p = s; plan(s.plan, s.wPlan); }
     },
     clear() { g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height); blank = true; },
-    dispose() { cv.remove(); },
+    dispose() { cv.remove(); btn.removeEventListener('click', stopClick); btn.removeEventListener('pointerdown', stopDown); btn.removeEventListener('touchstart', stopDown); if (pageBtn) btn.hidden = true; else btn.remove(); },
   };
 }
 

@@ -91,10 +91,13 @@ html.lay-phone .tabs button{padding:16px;backdrop-filter:blur(16px) saturate(1.2
   // stand-in for the Webflow page script: select a tab, dispatch tf:solutions (also once on load)
   const sectionEl = document.getElementById('solutions');
   const tabs = document.querySelectorAll('[data-tabs="solutions"] [data-tab]');
-  const select = mode => {
-    tabs.forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === mode)));
+  // ?tab=planning|orchestration|execution opens on that tab; ?expanded marks it with aria-expanded (what Webflow's cards use) instead of
+  // aria-selected; ?nofire skips the first tf:solutions, so the scene can only know the tab from the DOM
+  const q0 = new URLSearchParams(location.search), ATTR = q0.has('expanded') ? 'aria-expanded' : 'aria-selected';
+  const select = (mode, fire = true) => {
+    tabs.forEach(b => { b.removeAttribute('aria-selected'); b.removeAttribute('aria-expanded'); b.setAttribute(ATTR, String(b.dataset.tab === mode)); });
     sectionEl.dataset.mode = mode;
-    window.dispatchEvent(new CustomEvent('tf:solutions', { detail: { mode } }));
+    if (fire) window.dispatchEvent(new CustomEvent('tf:solutions', { detail: { mode } }));
   };
   tabs.forEach(b => b.addEventListener('click', () => select(b.dataset.tab)));
   // the UI: markup, script, then GSAP (optional). initSolutionsUI needs the markup in the DOM before it runs.
@@ -109,7 +112,7 @@ html.lay-phone .tabs button{padding:16px;backdrop-filter:blur(16px) saturate(1.2
     slot.insertAdjacentHTML('afterend', html); slot.remove();
     window.__ui = window.initSolutionsUI(sectionEl, window.gsap);
   }).catch(e => { console.warn('solutions UI skipped: ' + e.message); });
-  select('execution');
+  select(['planning', 'orchestration', 'execution'].includes(q0.get('tab')) ? q0.get('tab') : 'execution', !q0.has('nofire'));
   ui.then(() => { window.__uiReady = true; });
 </script>
 <script type="module" src="../home3d.js"></script>

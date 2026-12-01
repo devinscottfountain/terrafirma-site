@@ -104,8 +104,11 @@ if (!bail) {
   const quality = pickQuality();
 
   // The page script fires tf:solutions on load, possibly before this module is evaluated: read the active tab as a fallback.
-  const sel = root.querySelector('[data-tabs="solutions"] [data-tab][aria-selected="true"], [data-tabs="solutions"] [data-tab].w--current');
-  if (sel && sel.dataset.tab in MODES) wantMode = MODES[sel.dataset.tab];
+  // The same rule as the page script's readMode(): the open card (aria-expanded, Webflow) or a selected tab (aria-selected, the test page); else the default.
+  // So Planning (or whichever tab the page opens on) is the scene's mode from the first frame, and a late tf:solutions only confirms it.
+  const sel = root.querySelector('[data-tab][aria-expanded="true"], [data-tab][aria-selected="true"], [data-tabs="solutions"] [data-tab].w--current');
+  const selTab = sel && sel.getAttribute('data-tab');
+  if (selTab && selTab in MODES) wantMode = MODES[selTab];
 
   // tab clicks: remember the mode now, apply it when the scene exists (instant while off screen, tweened while visible)
   const onMode = e => {

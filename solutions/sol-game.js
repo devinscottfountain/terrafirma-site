@@ -6,14 +6,19 @@
 // tail, lowers it over the body and opens it; the material lands as a heap in the body. No truck in the bay: the excavator waits with
 // the bucket full and up, swung short of the bay, like an operator does. The bucket never passes low over a truck (it is held at the
 // bay's edge until it is high enough), never sweeps through the ground, and the excavator never drives while a truck is in its way.
-// Desktop: draw a dig zone. Each click on the ground places a corner (a live edge follows the cursor); a click on the first
-// corner (a snap ring shows), a double-click or Enter closes it, Escape cancels it. Corners can be dragged while drawing. Or press
-// and drag a box (mouse or pen): the box is the zone, released it starts. Ground the machine cannot reach, or that a truck needs,
-// shows a blocked cursor; a corner there lands on the nearest good ground.
+// Desktop: mark a dig zone. A click puts the default zone (RECT.def m square) centred on it; a press and drag (mouse, pen or one
+// finger) marks a box. Either way the zone is a RECTANGLE ON THE GROUND ALIGNED TO THE SITE GRID (world x and z, not the screen),
+// its corners snapped to RECT.grid m, sides RECT.min to RECT.max m (and at most RECT.vmax m3 to move), kept on reachable ground, off
+// the trucks and off the excavator's tracks. While the pointer moves (hover) and while it drags, the zone that WILL be dug shows.
+// Ground the machine cannot work shows a blocked cursor; a zone that does not fit is moved or made smaller until it does.
+// A zone is dug to ONE flat floor RECT.depth m under its lowest ground, with straight walls on the rectangle (the carve never
+// leaves the rectangle; the finished pit is levelled to the floor, a stopped one on the part that was cut: no ragged edge, no lump).
 // Closing the zone hands the machine over: it picks a working spot clear of the zone where a truck can also stand beside it, waits
-// for the trucks to clear its path, drives there, digs the zone out pass by pass down to ZDEPTH below the existing ground (only inside
-// the zone) and loads the trucks. A new zone can be drawn while it works; closing it replaces the old one. Escape with no zone in
-// progress stops the dig. A press that moves more than a few px is a drag or a scroll and never places a corner.
+// for the trucks to clear its path, drives there, digs the zone out pass by pass and loads the trucks. A new zone can be marked
+// while it works; it replaces the old one (no queue) and the bite in the ground finishes first. Escape (or the HUD's Stop button,
+// stopDig) stops the dig: a bite in the ground is lifted out, a loaded bucket goes to the truck, a drive brakes to a stop, and it
+// idles tucked, ready for a new zone. Leaving the dig view stops it the same way. A press that moves more than a few px is a drag
+// or a scroll, never a click.
 // Nobody drawing: an autopilot dig loop from home. It runs on arrival, and takes back over IDLE s after the last input
 // once the zone is dug (or the dig was stopped).
 // Desktop intro: the first time the dig view is showing and in view (once per tab session, never under reduced motion, never
@@ -22,8 +27,8 @@
 // the visitor's ground is not pre-dug) and the visitor has the controls at once (the hint shows). The first pointerdown (or Esc)
 // on the stage cancels it: a half-drawn demo zone is cleared, a demo dig stops, curls its bite and the cut heals back while the
 // visitor draws; that same click then starts their own zone. Pointer movement alone never cancels it, wheel and scroll never do.
-// Wheel and vertical touch pan are never captured (no wheel listener, touch-action: pan-y, nothing is ever prevented; a
-// corner drag or a box drag only takes the pointer for a mouse or a pen). Phones: no listeners at all; a demo draws zones by itself
+// Wheel and vertical touch pan are never captured (no wheel listener, touch-action: pan-y, nothing is ever prevented: a finger
+// that starts a vertical pan is taken by the browser (pointercancel) and drops the box; a horizontal drag marks it). Phones: no listeners at all; a demo draws zones by itself
 // while the dig view is showing (corners at a human pace, live edge, snap ring), digs each one out like a visitor's zone,
 // then fades it, heals the ground back and picks a new spot in the pit (see demoTick).
 import { SITE, hF, hD } from './sol-terrain.js';
@@ -80,6 +85,10 @@ const ZEXT = 7.5;       // m, furthest a corner may sit from the first one (a zo
 const ZAREA = 3;        // m2, smallest zone that counts
 const ZDEPTH = 0.8;     // m, a zone is dug this far below the existing ground (or to design grade where that is deeper)
 const ZK = 2.4;         // a zone bite fills the bucket to ZK x CAP (game pace)
+// the visitor's rectangle (all in m): grid pitch (corners snap to it; it divides the field's 0.25 m texel so walls fall on texel edges),
+// the default side (a click), the smallest and largest side (a bucket is about 1.7 m wide; the largest zone is dug in about 100 s), the depth of the
+// floor under the lowest ground inside, the most it may move (m3: steep ground makes a deeper cut, the zone shrinks to fit), and the height of the outline over the highest ground
+export const RECT = { grid: 1, def: 4, min: 3, max: 6, depth: 0.4, vmax: 16, top: 0.12, homeClear: 5, zMax: 15 };
 const ZR = 1.4, ZPEN = 0.75;    // m, carve radius and depth of one pass in a zone
 const ZNEAR = 7.4, ZFAR = 10.2;   // m, a zone bite's distance from the turret: inside the stroke's reach (r 6.7 to 10.5)
 const TRUCK_M = 1.5;    // m: zone corners keep this far from a truck (where it stands, or the bay it is coming into)
@@ -137,6 +146,10 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
   // job: the closed zone, its samples (what is left to dig), the bite in progress; on: drawn + worked, done: nothing left
   const job = { on: false, done: false, demo: false, n: 0, x: new Float32Array(MAXV), z: new Float32Array(MAXV), cx: 0, cz: 0, area: 0, ver: 0, doneT: -9,
     ns: 0, cell: 1, sx: new Float32Array(SMAX), sz: new Float32Array(SMAX), dead: new Uint8Array(SMAX), vol0: 0, bi: -1, lx: 0, lz: 0 };
+  // rc: the rectangle a zone is when it came from a click or a drag (on: there is one; prev: a hover preview, not a drag), its floor and
+  // the outline height, the ground it had (g, 32 per row, one value per texel) and the volume to move. A polygon zone (tests, the demos) has rc.on false.
+  const mkRc = () => ({ on: false, prev: false, x0: 0, z0: 0, x1: 0, z1: 0, floor: 0, top: 0, vol: 0, depth: RECT.depth, nx: 0, nz: 0, g: new Float32Array(32 * 32) });
+  draw.rc = mkRc(); job.rc = mkRc();
   function inPoly(X, Z, n, x, z) {
     let c = false;
     for (let i = 0, j = n - 1; i < n; j = i++) if ((Z[i] > z) !== (Z[j] > z) && x < (X[j] - X[i]) * (z - Z[i]) / (Z[j] - Z[i]) + X[i]) c = !c;
@@ -152,7 +165,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
   }
   const inJob = (x, z) => job.n > 2 && inPoly(job.x, job.z, job.n, x, z);
   // a demo zone goes DEMO.depth under the ground it had when it closed (healed back afterwards), so every cycle has work
-  const zfloor = (x, z) => (job.demo ? field.kept(x, z) - DEMO.depth : Math.min(hD(x, z), hF(x, z) - ZDEPTH));
+  const zfloor = (x, z) => (job.rc.on ? job.rc.floor : job.demo ? field.kept(x, z) - DEMO.depth : Math.min(hD(x, z), hF(x, z) - ZDEPTH));   // a rectangle zone has one flat floor
   const capNow = () => (op.zone ? CAP * ZK : CAP);
 
   // where a bite at (sw, r) bottoms out: one pass deep, never under grade (autopilot); in a zone, one zone pass, never under
@@ -229,6 +242,9 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
   // markers for the HUD: [0] the bite or the drop in progress. t0: when it was placed (pop), out: when it ended (fade)
   const marks = [{ on: false, kind: 'dig', x: 0, z: 0, t0: -9, out: -9, clamped: false }, { on: false, kind: 'dig', x: 0, z: 0, t0: -9, out: -9, clamped: false }];
   let step = 'idle', stepT = 0, dragR0 = 0;
+  let halted = false;   // the visitor stopped the dig: it idles tucked (not hovering over the cut) until a new zone or the autopilot
+  let trimWant = 0;     // 1: level the whole rectangle to its floor, 2: only what was cut (a stop, a zone given up); done once the bucket is out of the ground
+  function markDone(full) { job.done = true; job.doneT = clock(); job.ver++; if (job.rc.on) trimWant = full ? 1 : 2; }
   function go(s) { step = s; stepT = 0; }
   const mark = (kind, x, z) => Object.assign(marks[0], { on: true, kind, x, z, t0: clock(), out: -9, clamped: false });
 
@@ -285,7 +301,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     }
     site.first = site.cands[0] || null;   // (where it would work from with no bay at all)
     // a zone that keeps sending it round (plans, but no bite from any of them): give the zone up
-    if (++site.spins > 3 && job.on && !job.done) { site.spins = 0; job.done = true; job.doneT = clock(); job.ver++; haul.setZone(job.x, job.z, 0); op.on = false; endOp(); return; }
+    if (++site.spins > 3 && job.on && !job.done) { site.spins = 0; markDone(false); haul.setZone(job.x, job.z, 0); op.on = false; endOp(); return; }
     site.ci = 0; site.gen = null; site.fail = 0; site.cast = false; go('plan');
   }
   // is the bay in use still good with today's zone (a truck there clears it)? Does the excavator need a new one from here?
@@ -338,7 +354,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     if (job.on && !job.done) {
       // the last few % are slivers along the edge: call it dug
       if (zoneStats().k < 0.97 && (pre.on ? (pick0.x = pre.x, pick0.z = pre.z, true) : nextBite(pick0))) { pre.on = false; mark('dig', pick0.x, pick0.z); startOp('dig', pick0.x, pick0.z, true, true); return; }
-      job.done = true; job.doneT = clock(); job.ver++;
+      markDone(true);
     }
     go('idle');
   }
@@ -378,7 +394,134 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     draw.x[draw.n] = x; draw.z[draw.n] = z; draw.n++; draw.ver++;
     if (draw.n >= MAXV) closeZone();
   }
-  function cancelDraw() { if (!draw.n) return; draw.n = 0; draw.drag = -1; draw.snap = false; draw.box = false; draw.ver++; }
+  function cancelDraw() { const rcOn = draw.rc.on; draw.rc.on = draw.rc.prev = false; if (!draw.n && !rcOn) return; draw.n = 0; draw.drag = -1; draw.snap = false; draw.box = false; draw.ver++; }
+
+  // ------------------------------------------------------------------ the visitor's rectangle: grid aligned, snapped, kept on workable ground
+  const snapG = v => Math.round(v / RECT.grid) * RECT.grid;
+  const inReach = (x, z) => { inZone(x, z, zc); return Math.hypot(x - zc.x, z - zc.z) <= RMAX - 0.4; };   // (reachable() without moving the point or allocating)
+  const RX = new Float32Array(4), RZ = new Float32Array(4);
+  // does the axis aligned rectangle touch the excavator's tracks (its footprint, grown a little)? separating axis test
+  function hitsMachine(x0, z0, x1, z1, m = 0.4) {
+    const F = SITE.FOOT.dig, c = Math.cos(body.yaw), s = Math.sin(body.yaw), hx = F.hx + m, hz = F.hz + m, rx = (x1 - x0) / 2, rz = (z1 - z0) / 2;
+    const dx = body.x - (x0 + x1) / 2, dz = body.z - (z0 + z1) / 2;
+    for (let k = 0; k < 4; k++) {
+      const ax = k === 0 ? 1 : k === 1 ? 0 : k === 2 ? c : s, az = k === 0 ? 0 : k === 1 ? 1 : k === 2 ? -s : c;   // world x, world z, the footprint's two axes
+      const r1 = rx * Math.abs(ax) + rz * Math.abs(az), r2 = hx * Math.abs(c * ax - s * az) + hz * Math.abs(s * ax + c * az);
+      if (Math.abs(dx * ax + dz * az) > r1 + r2) return false;
+    }
+    return true;
+  }
+  // can the machine work every part of the rectangle from SOME standing spot: inside its drive zone, ZNEAR to ZFAR from the bite (the stroke's reach),
+  // and at least 4.6 m off the rectangle (the house's tail swing), as parks() plans it. A zone with a spot no standing place reaches would be given up half dug.
+  const wq = []; for (let x = Z.x - Z.hx; x <= Z.x + Z.hx + 1e-6; x += 1) for (let z = Z.z - Z.hz; z <= Z.z + Z.hz + 1e-6; z += 1) wq.push(x, z);
+  const wok = new Uint8Array(wq.length / 2);
+  function workable(x0, z0, x1, z1) {
+    let nq = 0;
+    for (let k = 0; k < wok.length; k++) { const dx = Math.max(x0 - wq[k * 2], 0, wq[k * 2] - x1), dz = Math.max(z0 - wq[k * 2 + 1], 0, wq[k * 2 + 1] - z1); wok[k] = Math.hypot(dx, dz) >= 4.6 ? 1 : 0; nq += wok[k]; }
+    if (!nq) return false;
+    for (let x = x0 + 0.5; x < x1; x += 1) for (let z = z0 + 0.5; z < z1; z += 1) {
+      let any = false;
+      for (let k = 0; k < wok.length && !any; k++) if (wok[k]) { const d = Math.hypot(x - wq[k * 2], z - wq[k * 2 + 1]); any = d >= ZNEAR && d <= ZFAR; }
+      if (!any) return false;
+    }
+    return true;
+  }
+  // can this rectangle be dug as it is: all of its edge (every grid pitch) and its middle in reach and off the trucks, clear of the tracks
+  function rectOK(x0, z0, x1, z1) {
+    const G = RECT.grid, e = 1e-6;
+    // measured on a sweep of default zones over the whole site: a zone with an edge nearer than 5 m to where the machine rests, or reaching past z 15, is the
+    // one the planner may give up on half dug (trucks parked in its way, no spot to stand): those are not offered
+    if (Math.hypot(Math.max(x0 - home.x, 0, home.x - x1), Math.max(z0 - home.z, 0, home.z - z1)) < RECT.homeClear || z1 > RECT.zMax) return false;
+    if (!workable(x0, z0, x1, z1)) return false;
+    for (let x = x0; x <= x1 + e; x += G) if (!inReach(x, z0) || !inReach(x, z1)) return false;
+    for (let z = z0 + G; z < z1 - e; z += G) if (!inReach(x0, z) || !inReach(x1, z)) return false;
+    if (!inReach((x0 + x1) / 2, (z0 + z1) / 2) || hitsMachine(x0, z0, x1, z1)) return false;
+    if (haul) {
+      for (let x = x0; x <= x1 + e; x += G) if (haul.near(x, z0, TRUCK_M) || haul.near(x, z1, TRUCK_M)) return false;
+      for (let z = z0 + G; z < z1 - e; z += G) if (haul.near(x0, z, TRUCK_M) || haul.near(x1, z, TRUCK_M)) return false;
+      RX[0] = RX[3] = x0; RX[1] = RX[2] = x1; RZ[0] = RZ[1] = z0; RZ[2] = RZ[3] = z1;
+      if (haul.zoneHitsTrucks(RX, RZ, 4, TRUCK_M)) return false;
+    }
+    return true;
+  }
+  // the ground under the rectangle, texel by texel: lowest and highest, the floor (RECT.depth under the lowest), the outline height and the volume to move
+  function measureRect(rc, depth = RECT.depth) {
+    const C = field.cell, nx = Math.round((rc.x1 - rc.x0) / C), nz = Math.round((rc.z1 - rc.z0) / C); rc.nx = nx; rc.nz = nz;
+    let lo = 1e9, hi = -1e9;
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const g = ground(rc.x0 + (i + 0.5) * C, rc.z0 + (j + 0.5) * C); rc.g[j * 32 + i] = g; if (g < lo) lo = g; if (g > hi) hi = g; }
+    rc.depth = depth; rc.floor = lo - depth; rc.top = hi + RECT.top;
+    let v = 0; for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) v += rc.g[j * 32 + i] - rc.floor;
+    rc.vol = v * C * C; return rc;
+  }
+  const rcSet = (rc, x0, z0, x1, z1) => { rc.x0 = x0; rc.z0 = z0; rc.x1 = x1; rc.z1 = z1; };
+  // try a rectangle: workable, and not more than RECT.vmax to move (a smallest zone is always allowed that much); on success it is in draw.rc
+  function tryRect(x0, z0, x1, z1) {
+    if (!rectOK(x0, z0, x1, z1)) return false;
+    const rc = draw.rc; rcSet(rc, x0, z0, x1, z1); measureRect(rc);
+    return rc.vol <= RECT.vmax || (x1 - x0 <= RECT.min + 1e-6 && z1 - z0 <= RECT.min + 1e-6);
+  }
+  // the rectangle for x0..x1, z0..z1 pressed at (ax, az): as it is; else smaller (the edges next to the press stay); else the same size moved
+  // (up to 4 m), else the smallest moved; false when nothing fits. The result is in draw.rc.
+  function fitRect(x0, z0, x1, z1, ax, az) {
+    if (tryRect(x0, z0, x1, z1)) return true;
+    let a = x0, b = z0, c = x1, d = z1;
+    while (c - a > RECT.min + 1e-6 || d - b > RECT.min + 1e-6) {
+      if (c - a >= d - b && c - a > RECT.min + 1e-6) { if (Math.abs(c - ax) >= Math.abs(ax - a)) c -= RECT.grid; else a += RECT.grid; }
+      else { if (Math.abs(d - az) >= Math.abs(az - b)) d -= RECT.grid; else b += RECT.grid; }
+      if (tryRect(a, b, c, d)) return true;
+    }
+    for (const [w, h, p, q] of [[x1 - x0, z1 - z0, x0, z0], [c - a, d - b, a, b]]) {
+      for (let r = 1; r <= 4; r++) for (let k = 0; k < 8; k++) {
+        const ox = Math.round(Math.cos(k * Math.PI / 4)) * r, oz = Math.round(Math.sin(k * Math.PI / 4)) * r;
+        if (tryRect(p + ox, q + oz, p + ox + w, q + oz + h)) return true;
+      }
+    }
+    return false;
+  }
+  // a drag from (ax, az) to (px, pz): corners on the grid, each side RECT.min to RECT.max long in the direction of the drag
+  function dragSpan(a, b) {
+    const s = snapG(a), dir = snapG(b) - s < 0 ? -1 : 1, d = Math.min(RECT.max, Math.max(RECT.min, Math.abs(snapG(b) - s))), e = s + dir * d;
+    return dir > 0 ? [s, e] : [e, s];
+  }
+  // fill draw.rc for a drag (or a click: px, pz undefined); false (and no rectangle) when it cannot be dug
+  function rectFor(ax, az, px, pz) {
+    let x0, x1, z0, z1;
+    if (px === undefined) { x0 = snapG(ax - RECT.def / 2); x1 = x0 + RECT.def; z0 = snapG(az - RECT.def / 2); z1 = z0 + RECT.def; }
+    else { [x0, x1] = dragSpan(ax, px); [z0, z1] = dragSpan(az, pz); }
+    const rc = draw.rc, o0 = rc.x0, o1 = rc.z0, o2 = rc.x1, o3 = rc.z1, was = rc.on;
+    const ok = fitRect(x0, z0, x1, z1, ax, az);
+    if (!ok) rc.on = false;
+    else rc.on = true;
+    if (ok !== was || (ok && (rc.x0 !== o0 || rc.z0 !== o1 || rc.x1 !== o2 || rc.z1 !== o3))) draw.ver++;
+    return ok;
+  }
+  // the rectangle in draw.rc as the four corners (the zone code reads corners)
+  function rcCorners() {
+    const rc = draw.rc; draw.x[0] = draw.x[3] = rc.x0; draw.x[1] = draw.x[2] = rc.x1; draw.z[0] = draw.z[1] = rc.z0; draw.z[2] = draw.z[3] = rc.z1; draw.n = 4;
+  }
+  // the shown rectangle becomes the job (a second click on the same zone does nothing: a double click must not restart the dig)
+  function commitRect() {
+    const rc = draw.rc; if (!rc.on) return false;
+    if (job.on && !job.done && job.rc.on && job.rc.x0 === rc.x0 && job.rc.z0 === rc.z0 && job.rc.x1 === rc.x1 && job.rc.z1 === rc.z1) { cancelDraw(); return true; }
+    rcCorners(); return closeZone(true);
+  }
+  // level the pit: the whole rectangle (a finished zone) or what the bites touched (a stopped one) goes to its floor, exactly, and nothing outside the
+  // rectangle moves (field.lower never cuts where the floor function says 1e9). Discs every 0.5 m, radius 0.9: every texel is within 0.36 m of a centre, where the cut is full.
+  function finishPit(whole) {
+    const rc = job.rc; if (!rc.on) return;
+    const fl = (x, z) => (x >= rc.x0 && x <= rc.x1 && z >= rc.z0 && z <= rc.z1 ? rc.floor : 1e9), C = field.cell;
+    for (let z = rc.z0 + 0.25; z < rc.z1; z += 0.5) for (let x = rc.x0 + 0.25; x < rc.x1; x += 0.5) {
+      if (!whole) {   // only where a bite got to: any texel within 0.6 m of the disc centre that is lower than it was
+        let hit = false;
+        for (let dz = -0.5; dz <= 0.51 && !hit; dz += 0.25) for (let dx = -0.5; dx <= 0.51; dx += 0.25) {
+          const i = Math.floor((x + dx - rc.x0) / C), j = Math.floor((z + dz - rc.z0) / C);
+          if (i >= 0 && j >= 0 && i < rc.nx && j < rc.nz && rc.g[j * 32 + i] - ground(rc.x0 + (i + 0.5) * C, rc.z0 + (j + 0.5) * C) > 0.03) { hit = true; break; }
+        }
+        if (!hit) continue;
+      }
+      field.lower(x, z, 0.9, rc.floor - 1, fl, 1e9);
+    }
+  }
   // a closed zone may not take in a truck (corners keep clear of them, but an edge can still cross one): it shrinks about its
   // centre until it is clear, else it is dropped
   function shrinkOffTrucks(n, cx, cz) {
@@ -390,10 +533,10 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     return !haul.zoneHitsTrucks(draw.x, draw.z, n, TRUCK_M);
   }
   // close the zone being drawn: it becomes the job (replacing any zone in progress) and the machine is handed over
-  function closeZone() {
+  function closeZone(rect = false) {
     const n = draw.n; if (n < 3) return false;
     let cx0 = 0, cz0 = 0; for (let i = 0; i < n; i++) { cx0 += draw.x[i] / n; cz0 += draw.z[i] / n; }
-    if (!shrinkOffTrucks(n, cx0, cz0)) { cancelDraw(); return false; }
+    if (rect ? (haul && haul.zoneHitsTrucks(draw.x, draw.z, n, TRUCK_M)) : !shrinkOffTrucks(n, cx0, cz0)) { cancelDraw(); return false; }   // (a rectangle is never shrunk: it is the one that was shown)
     let A = 0, cx = 0, cz = 0, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
     for (let i = 0, j = n - 1; i < n; j = i++) {
       A += draw.x[j] * draw.z[i] - draw.x[i] * draw.z[j]; cx += draw.x[i] / n; cz += draw.z[i] / n;
@@ -401,6 +544,11 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     }
     A = Math.abs(A) / 2; draw.snap = false; draw.drag = -1; draw.box = false;
     if (A < ZAREA) { cancelDraw(); return false; }   // a sliver: nothing to dig
+    if (job.on && !job.done && job.rc.on) { finishPit(false); trimWant = 0; }   // the zone it replaces: what its bites cut is levelled, no bowls left behind
+    // the rectangle (or none: a polygon zone): its floor, and the ground it had
+    if (rect) { const src = draw.rc; Object.assign(job.rc, { on: true, prev: false, x0: src.x0, z0: src.z0, x1: src.x1, z1: src.z1, floor: src.floor, top: src.top, vol: src.vol, depth: src.depth, nx: src.nx, nz: src.nz }); job.rc.g.set(src.g); }
+    else job.rc.on = false;
+    trimWant = 0; halted = false;
     job.n = n; job.x.set(draw.x.subarray(0, n)); job.z.set(draw.z.subarray(0, n)); job.cx = cx; job.cz = cz; job.area = A; job.demo = !interactive || (intro.on && intro.ctl);   // the phone demo's zone, and the intro's (the visitor's first press ends the intro before any real close)
     // samples on a grid, inset from the edges (the bucket's radius keeps the cut inside anyway)
     const cell = Math.max(0.7, Math.sqrt(A / SMAX) * 1.05); job.cell = cell; job.ns = 0; job.dead.fill(0);
@@ -412,7 +560,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     job.vol0 = 0; for (let i = 0; i < job.ns; i++) job.vol0 += Math.max(0, ground(job.sx[i], job.sz[i]) - zfloor(job.sx[i], job.sz[i])) * cell * cell;
     job.on = true; job.done = false; site.spins = 0; site.cast = false; job.lx = body.x; job.lz = body.z; job.ver++;
     if (haul) haul.setZone(job.x, job.z, job.n);
-    draw.n = 0; draw.ver++;
+    draw.n = 0; draw.rc.on = draw.rc.prev = false; draw.ver++;
     pre.on = false; lastInput = clock(); handOver();
     return true;
   }
@@ -429,13 +577,27 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
       op.on = false; endOp();
     }
   }
-  // Escape while it digs: the zone stops at once (a bite on its way is dropped, a bite in the ground is curled up and loaded)
-  function stopJob() {
-    if (!job.on || job.done) return; pre.on = false; job.done = true; job.doneT = clock(); job.ver++; lastInput = clock();
-    if (!op.on || op.kind !== 'dig' || !op.user) return;
-    if (load < CAP * 0.15 && (step === 'reach' || step === 'lower' || step === 'plan' || step === 'clear')) { op.on = false; endOp(); }
-    else if (step === 'lower' || step === 'drag') go('curl');
+  // a drive in progress goes on to a stop just ahead (the tracks brake and the turn ends, the way a track machine stops), then the op ends
+  function brakeDrive() {
+    const v = body.speed, sg = v < 0 ? -1 : 1, d = v * v / (2 * ACC) + 0.1;
+    drv.x = body.x + Math.cos(body.yaw) * d * sg; drv.z = body.z - Math.sin(body.yaw) * d * sg; drv.rev = v < 0;
+    drv.final = true; drv.yaw = wrap(body.yaw + Math.sign(body.yawV) * body.yawV * body.yawV / (2 * YACC));
   }
+  // Escape, the HUD's Stop, leaving the dig view: the zone is cancelled (nothing queued) and the machine finishes the motion it is in, safely:
+  // nothing in the ground yet: it stops (a loaded bucket goes on to the truck); a bite in the ground is curled up and lifted out (then loaded);
+  // a drive brakes to a stop; a load already on its way (hold, swing, dump, back) runs to its end. Then it idles tucked, ready for a new zone.
+  function stopJob() {
+    if (!job.on || job.done) return false;
+    pre.on = false; markDone(false); lastInput = clock(); halted = true;
+    if (haul) haul.setZone(job.x, job.z, 0);   // its ground is the trucks' again
+    if (!op.on || op.kind !== 'dig') return true;
+    if (step === 'plan' || step === 'clear' || step === 'reach') { op.on = false; endOp(); }
+    else if (step === 'lower') { if (load > CAP * 0.15 || tip.y < ground(tip.x, tip.z) - 0.02) go('curl'); else { op.on = false; endOp(); } }
+    else if (step === 'drag') go('curl');
+    else if (step === 'drive' || step === 'home') brakeDrive();
+    return true;
+  }
+  const stopDig = () => { if (intro.on) introCancel(); return stopJob(); };
 
   // ------------------------------------------------------------------ the trucks, seen from the turret
   // the bearings (relative to the tracks) each truck in reach covers, how close it comes, and how high it is; the bucket is only ever
@@ -613,7 +775,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     const auto = !op.user;
     switch (step) {
       case 'idle':
-        if (load > CAP * 0.15) tuck(); else if (stepT > 0.4) { tg.ph = PH.open; }
+        if (load > CAP * 0.15 || halted) tuck(); else if (stepT > 0.4) { tg.ph = PH.open; }   // (stopped: arm in, not hovering over the cut)
         break;
       case 'plan': {   // where to work from, and a bay for the truck there (a candidate or two per frame)
         if (load > CAP * 0.15) holdPose(); else tuck();
@@ -643,7 +805,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
           haul.setCorridor(false); haul.setNext(null); haul.setBay(site.bay); site.armW = null;
           if (site.cands[site.ci + 1]) { site.ci++; site.gen = null; go('plan'); }
           else if (site.cast || site.fail) {   // nowhere left to work from: the zone is given up (the autopilot takes over again)
-            site.cast = false; if (job.on && !job.done) { job.done = true; job.doneT = clock(); job.ver++; haul.setZone(job.x, job.z, 0); }
+            site.cast = false; if (job.on && !job.done) { markDone(false); haul.setZone(job.x, job.z, 0); }
             op.on = false; endOp();
           } else planFailed();
         }
@@ -652,7 +814,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
       case 'home': case 'drive':
         tuck(); if (load > CAP * 0.15) tg.y = Math.max(tg.y, cur.y);
         if (stepT > 0.25 && travel(dt)) {
-          if (haul) { haul.setCorridor(false); haul.setBay(site.next); site.bay = haul.bay; site.holdTry = 0; if (site.bay) site.cast = false; }
+          if (haul) { haul.setCorridor(false); if (job.done && op.zone && halted) haul.setBay(site.bay); else { haul.setBay(site.next); site.bay = haul.bay; } site.holdTry = 0; if (site.bay) site.cast = false; }   // (stopped short: the bay stays where it was)
           afterMove();
         }
         break;
@@ -728,6 +890,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
   function afterMove() {   // arrived (or the bay is set without moving): carry on with the op
     if (!op.on) { go('idle'); return; }
     if (op.kind === 'load' || load > CAP * 0.15) { op.kind = 'load'; go(haul && haul.ready ? 'swing' : 'hold'); return; }
+    if (op.zone && job.done) { op.on = false; endOp(); return; }   // stopped on the way: no bite
     if (op.zone && job.on && !job.done) { if (nextBite(pick0, true) || nextBite(pick0)) { op.x = pick0.x; op.z = pick0.z; mark('dig', op.x, op.z); } }
     const d = Math.hypot(op.x - body.x, op.z - body.z);
     if (d < (op.zone ? ZNEAR : RMIN) || d > (op.zone ? ZFAR : RMAX)) { op.on = false; endOp(); return; }
@@ -737,7 +900,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     site.gen = null;
     if (job.on && !job.done && !site.fail) { site.fail = 1; site.cands = [{ x: home.x, z: home.z, yaw: home.yaw, home: true }]; site.ci = 0; return; }
     if (job.on && !job.done && site.first) { site.cast = true; site.park = site.first; site.next = null; go('clear'); return; }   // the visitor's zone is never dropped for want of a bay
-    if (job.on && !job.done) { job.done = true; job.doneT = clock(); job.ver++; if (haul) haul.setZone(job.x, job.z, 0); }   // dropped: its ground is the trucks' again
+    if (job.on && !job.done) { markDone(false); if (haul) haul.setZone(job.x, job.z, 0); }   // dropped: its ground is the trucks' again
     op.on = false; endOp();
   }
 
@@ -929,8 +1092,9 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     sp: new Float32Array(24), ns: 0, bx0: 0, bz0: 0, bx1: 0, bz1: 0, cx: 0, cz: 0 };
   // the desktop intro: on while it may still run, ctl while it holds the controls (hint hidden), view: the section is in view,
   // a/x/z/press: the cursor sprite (alpha, world point, clock time of the last press) for the HUD
-  const gesture = interactive && gestureCfg === 'click' ? gestureCfg : '';   // ?dig=click (flag only); a box drag is always on
-  const intro = { on: !!(interactive && introCfg && introCfg.on && !gesture), ctl: false, view: true, a: 0, x: 0, z: 0, press: -9, out: 3.5 };
+  const gesture = '';   // (the ?dig=click flag is retired: a plain click now digs the default zone)
+  void gestureCfg;
+  const intro = { on: !!(interactive && introCfg && introCfg.on), ctl: false, view: true, a: 0, x: 0, z: 0, press: -9, out: 3.5 };
   intro.ctl = intro.on;
   const introEnd = () => { if (intro.ctl) { intro.ctl = false; if (introCfg.done) introCfg.done(); } };   // handed over (or cancelled): once
   // the intro's spot: the farthest one from the machine that is still in comfortable reach (never a corner behind the tracks)
@@ -1017,10 +1181,9 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
   }
 
   // ------------------------------------------------------------------ pointer (desktop only): click = press + release within CLICK_PX
-  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), hit = new THREE.Vector3(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), sp = new THREE.Vector3();
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), hit = new THREE.Vector3(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   let armed = false, downId = -1, downX = 0, downY = 0, moved = 0, downScroll = 0;
-  const P0 = { x: 0, z: 0 };
-  // where the pointer is over the ground (for the reticle): ok = a click here digs here as it is, blocked = it would be moved
+  // where the pointer is over the ground (for the preview): ok = a click here digs the zone as shown, soft = the zone was moved or made smaller to fit
   const hover = { on: false, x: 0, y: 0, z: 0, ok: false, soft: false, ver: 0 };
   // the ground under a screen point, or null when the ray misses it (above the horizon)
   function pick(e) {
@@ -1030,92 +1193,80 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     for (let k = 0; k < 5; k++) { if (!ray.ray.intersectPlane(plane, hit)) break; ok = true; plane.constant = -ground(hit.x, hit.z); }
     return ok && hit.distanceTo(camera.position) < 400 ? hit : null;
   }
-  // px between a ground point and the pointer
-  function screenD(x, z, e) {
-    const r = canvas.getBoundingClientRect(); sp.set(x, ground(x, z), z).project(camera);
-    return Math.hypot((sp.x + 1) / 2 * r.width + r.left - e.clientX, (1 - sp.y) / 2 * r.height + r.top - e.clientY);
-  }
   let cursorNow = '';
   const setCursor = c => { if (c !== cursorNow) { cursorNow = c; canvas.style.cursor = c; } };
-  // the cursor while drawing: where a click would put the next corner (clamped), and whether it would close the zone; and the reticle:
-  // a crosshair, also out of reach (the corner is pulled in); a blocked cursor only over a truck (or the bay it is coming into)
-  function onHover(e) {
-    if (intro.ctl) return;   // the intro owns the live edge until it hands over
-    const p = armed ? pick(e) : null;
-    if (p && draw.drag < 0 && !draw.box) { hover.on = true; hover.x = p.x; hover.y = p.y; hover.z = p.z; hover.ok = !(haul && haul.near(p.x, p.z, TRUCK_M)); hover.soft = hover.ok && reachable({ x: p.x, z: p.z }); }   // soft: out of reach, a corner there is pulled into reach
-    else hover.on = false;
-    hover.ver++;
-    setCursor(!armed ? '' : draw.drag >= 0 || draw.box ? 'crosshair' : !hover.on ? '' : hover.ok || (draw.n > 2 && screenD(draw.x[0], draw.z[0], e) < SNAP_PX) ? 'crosshair' : 'not-allowed');
-    if (gesture) return;   // a one-gesture mode has no live edge to show
-    if (!armed || !draw.n || draw.box) { if (draw.hov || draw.snap) { draw.hov = draw.snap = false; draw.ver++; } return; }
-    draw.snap = draw.drag < 0 && draw.n > 2 && screenD(draw.x[0], draw.z[0], e) < SNAP_PX;
-    if (p && draw.drag < 0) { P0.x = p.x; P0.z = p.z; clampCorner(P0); draw.hx = P0.x; draw.hz = P0.z; }
-    draw.hov = !!p && draw.drag < 0; draw.ver++;
-  }
-  // a box between two ground points, its sides along the camera's view on the ground (it reads as a box on screen); corners clamped
-  // like a click's. ?dig=click (flag only) makes a click dig a square patch instead.
-  const setC = (i, x, z) => { P0.x = x; P0.z = z; clampCorner(P0, i); draw.x[i] = P0.x; draw.z[i] = P0.z; };
-  const cv = new THREE.Vector3();
-  function rect(ax, az, bx, bz) {
-    camera.getWorldDirection(cv); let fx = cv.x, fz = cv.z; const l = Math.hypot(fx, fz) || 1; fx /= l; fz /= l; const rx = -fz, rz = fx;
-    const du = (bx - ax) * rx + (bz - az) * rz, dv = (bx - ax) * fx + (bz - az) * fz;
-    draw.n = 0; setC(0, ax, az); draw.n = 1; setC(1, ax + rx * du, az + rz * du); draw.n = 2; setC(2, bx, bz); draw.n = 3; setC(3, ax + fx * dv, az + fz * dv); draw.n = 4; draw.ver++;
-  }
   const dragA = { on: false, x: 0, z: 0 };
+  const hold = { on: false, x: 0, y: 0 };   // after a click the preview stays off until the pointer has moved a little (it would sit on the new outline)
+  // the hover preview: the zone a click here would dig (dim), or, when it cannot be dug, the blocked cursor
+  function onHover(e) {
+    if (intro.ctl) return;   // the intro owns the zone it shows until it hands over
+    const p = armed && !draw.box ? pick(e) : null;
+    if (hold.on && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 12) hold.on = false;
+    if (p && !hold.on) {
+      const ok = rectFor(p.x, p.z), rc = draw.rc;
+      rc.prev = ok; if (!ok) rc.on = false;
+      hover.on = !ok; hover.ok = false; hover.soft = false; hover.x = p.x; hover.y = p.y; hover.z = p.z;   // the reticle only shows (as a blocked bar) where nothing fits
+      setCursor(ok ? 'crosshair' : 'not-allowed');
+    } else {
+      if (!draw.box && draw.rc.prev) { draw.rc.on = draw.rc.prev = false; draw.ver++; }
+      hover.on = false; setCursor(!armed ? '' : draw.box ? 'crosshair' : '');
+    }
+    hover.ver++;
+  }
+  function dropPreview() { if (draw.rc.prev) { draw.rc.on = draw.rc.prev = false; draw.ver++; } }
+  // cancel a drag in progress (Escape, the pointer lost, a scroll): nothing is dug
+  function cancelDrag() { downId = -1; dragA.on = false; if (draw.box) { draw.box = false; cancelDraw(); } }
   const onDown = e => {
     if (!armed || !e.isPrimary) return;
     if (intro.on) introCancel();   // any press on the stage takes the controls from the intro, and the same click then goes on as the visitor's
     if (e.button !== 0) return;
     downId = e.pointerId; downX = e.clientX; downY = e.clientY; moved = 0; downScroll = window.scrollY;
-    if (draw.n && e.pointerType !== 'touch') { // a corner under a mouse or a pen: grab it (touch never grabs, it scrolls)
-      for (let i = 0; i < draw.n; i++) if (screenD(draw.x[i], draw.z[i], e) < HANDLE_PX) { draw.drag = i; try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* fine */ } break; }
-    }
-    // no zone being drawn: a mouse or pen press on the ground may become a box drag
-    if (!draw.n && draw.drag < 0 && e.pointerType !== 'touch' && !gesture) { const p = pick(e); if (p) { dragA.on = true; dragA.x = p.x; dragA.z = p.z; } }
+    const p = pick(e); dragA.on = !!p; if (p) { dragA.x = p.x; dragA.z = p.z; }   // a press on the ground may become a box drag (a mouse, a pen or one finger)
   };
   const onMove = e => {
-    if (intro.ctl) return;   // moving the mouse never cancels the intro (only a press does), and never fights its live edge
+    if (intro.ctl) return;   // moving the mouse never cancels the intro (only a press does), and never fights its zone
     if (e.pointerId === downId) moved = Math.max(moved, Math.hypot(e.clientX - downX, e.clientY - downY));
     if (dragA.on && e.pointerId === downId && moved > CLICK_PX && Math.abs(window.scrollY - downScroll) <= 2) {
-      if (!draw.box) { draw.box = true; try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* fine */ } }
-      const p = pick(e); if (p) { rect(dragA.x, dragA.z, p.x, p.z); lastInput = clock(); }
-      onHover(e); return;
-    }
-    if (draw.drag >= 0 && e.pointerId === downId && moved > CLICK_PX) {
+      if (!draw.box) { draw.box = true; dropPreview(); hover.on = false; try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* fine */ } }
       const p = pick(e);
-      if (p) { const i = draw.drag; P0.x = p.x; P0.z = p.z; clampCorner(P0, i); draw.x[i] = P0.x; draw.z[i] = P0.z; draw.ver++; lastInput = clock(); }
+      if (p) {   // the snapped rectangle, live: what is shown is what is dug
+        if (rectFor(dragA.x, dragA.z, p.x, p.z)) { draw.rc.prev = false; rcCorners(); } else draw.n = 0;
+        lastInput = clock(); setCursor(draw.rc.on ? 'crosshair' : 'not-allowed');
+      }
+      hover.ver++; return;
     }
     onHover(e);
   };
   const onUp = e => {
     if (e.pointerId !== downId) return; downId = -1;
     moved = Math.max(moved, Math.hypot(e.clientX - downX, e.clientY - downY));
+    const scrolled = Math.abs(window.scrollY - downScroll) > 2;
     if (dragA.on) {
       dragA.on = false;
-      if (draw.box) { draw.box = false; try { canvas.releasePointerCapture(e.pointerId); } catch (_) { /* fine */ } if (draw.n === 4 && Math.abs(window.scrollY - downScroll) <= 2) closeZone(); else cancelDraw(); onHover(e); return; }
+      if (draw.box) {   // released: the shown rectangle starts, unless the page scrolled or nothing fits
+        draw.box = false; try { canvas.releasePointerCapture(e.pointerId); } catch (_) { /* fine */ }
+        if (!scrolled && draw.rc.on && !draw.rc.prev) { commitRect(); hold.on = true; hold.x = e.clientX; hold.y = e.clientY; } else cancelDraw();
+        onHover(e); return;
+      }
     }
-    const dragged = draw.drag >= 0 && moved > CLICK_PX; draw.drag = -1;
-    if (!armed || dragged || moved > CLICK_PX || Math.abs(window.scrollY - downScroll) > 2) { onHover(e); return; }   // a drag or a scroll
-    // a click: on the first corner closes the zone; anywhere else on the ground places a corner
-    if (gesture === 'click') { const p = pick(e); if (p) { rect(p.x - PATCH, p.z - PATCH, p.x + PATCH, p.z + PATCH); lastInput = clock(); closeZone(); } return; }
-    if (draw.n > 2 && screenD(draw.x[0], draw.z[0], e) < SNAP_PX) closeZone();
-    else { const p = pick(e); if (p) { P0.x = p.x; P0.z = p.z; clampCorner(P0); addCorner(P0.x, P0.z); } }
+    if (!armed || moved > CLICK_PX || scrolled) { onHover(e); return; }   // a drag or a scroll
+    // a click: the default zone centred on it (blocked: nothing happens, the cursor showed it)
+    const p = pick(e);
+    if (p && rectFor(p.x, p.z)) { draw.rc.prev = false; rcCorners(); everClicked = true; commitRect(); hold.on = true; hold.x = e.clientX; hold.y = e.clientY; }
     onHover(e);
   };
-  const onCancel = () => { downId = -1; draw.drag = -1; if (dragA.on) { dragA.on = false; if (draw.box) { draw.box = false; cancelDraw(); } } };
-  const onLeave = () => { if (draw.hov || draw.snap) { draw.hov = draw.snap = false; draw.ver++; } hover.on = false; hover.ver++; };
-  const onDbl = () => { if (armed && draw.n > 2 && !draw.box) closeZone(); };
-  // Escape cancels the zone being drawn, or (with none) stops the dig; Enter closes it. Never prevented, never in a field.
+  const onCancel = () => { cancelDrag(); };   // (a vertical pan taken by the browser lands here: the page scrolls, no zone)
+  const onLeave = () => { dropPreview(); hover.on = false; hover.ver++; };
+  // Escape: a box being dragged is dropped; otherwise the dig stops. Never prevented, never in a field.
   const onKey = e => {
     if (!armed || e.defaultPrevented || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '') || e.target?.isContentEditable) return;
-    if (intro.ctl && (e.key === 'Escape' || e.key === 'Enter')) { introCancel(); return; }   // the intro is only ever cancelled, never closed by a key
-    if (e.key === 'Escape') { if (draw.n) { cancelDraw(); dragA.on = false; } else stopJob(); }
-    else if (e.key === 'Enter' && draw.n > 2 && !draw.box) closeZone();
+    if (intro.ctl && e.key === 'Escape') { introCancel(); return; }   // the intro is only ever cancelled, never closed by a key
+    if (e.key === 'Escape') { if (draw.box) cancelDrag(); else stopDig(); }
   };
   if (interactive) {
     canvas.addEventListener('pointerdown', onDown); canvas.addEventListener('pointermove', onMove);
     canvas.addEventListener('pointerup', onUp); canvas.addEventListener('pointercancel', onCancel);
-    canvas.addEventListener('pointerleave', onLeave); canvas.addEventListener('dblclick', onDbl);
+    canvas.addEventListener('pointerleave', onLeave);
     window.addEventListener('keydown', onKey);
   }
 
@@ -1131,10 +1282,14 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     get tip() { return tip; }, get load() { return load / capNow(); }, get user() { return user; }, get touched() { return everClicked; },
     get step() { return user ? 'user:' + step : step; }, home, body, op, queued, marks, drv, IDLE, RMAX, site, hover,
     draw, job, zoneStats, MAXV, demo, intro, gesture,
-    // what the next click does: 'zone' (start a zone) | 'point' (add a corner) | 'close' (a corner, or close on the first) | 'box'
-    // (release to start the box being dragged) ('' without a pointer)
-    get hint() { if (!interactive || intro.ctl) return ''; if (gesture) return 'zone'; if (draw.box) return 'box'; return draw.n ? (draw.n > 2 ? 'close' : 'point') : 'zone'; },
+    // what the next press does: 'zone' (a click digs the default zone, a drag marks a box) | 'box' (release to start the box being dragged);
+    // 'point' / 'close' only while a polygon zone is being drawn (the demos, the tests) ('' without a pointer)
+    get hint() { if (!interactive || intro.ctl) return ''; if (draw.box) return 'box'; return draw.n ? (draw.n > 2 ? 'close' : 'point') : 'zone'; },
     get drawing() { return draw.n > 0; },
+    // a zone is being dug or waiting for its turn (the HUD shows its Stop while this is true); stop(): Escape / Stop / leaving the view
+    get running() { return interactive && job.on && !job.done && !intro.ctl; },
+    get halted() { return halted; },
+    stop: stopDig, RECT,
     get driving() { return step === 'drive' || step === 'home'; },
     // armed: the dig view has landed and this is a desktop pointer; the canvas only takes pointer events then.
     // Leaving the dig view drops a zone that was still being drawn (the one being dug carries on).
@@ -1142,7 +1297,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
       shown = !!a; intro.view = inView;
       a = !!(a && interactive); if (a === armed) return; armed = a;
       canvas.style.pointerEvents = a ? 'auto' : 'none'; setCursor(a ? 'crosshair' : '');
-      if (!a) { downId = -1; dragA.on = false; draw.box = false; cancelDraw(); onLeave(); }
+      if (!a) { cancelDrag(); cancelDraw(); onLeave(); stopDig(); }   // (leaving the dig view: a box being dragged is dropped, the dig stops cleanly)
     },
     update(dt, t) {
       if (!interactive || intro.on) demoTick(dt, t);   // the phone demo, or the desktop intro (once)
@@ -1152,8 +1307,10 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
       if (site.homeGen) { const r = site.homeGen.next(); if (r.done) { site.homeGen = null; site.homeBay = r.value; if (r.value && atHome() && !site.bay && step !== 'plan' && step !== 'clear') { site.bay = r.value; haul.setBay(site.bay); if (!booted) haul.startIn(site.bay); } booted = true; } }
       // back to the autopilot once the zone is dug (or stopped) and nothing has happened for IDLE s
       if (interactive && user && !op.on && !(job.on && !job.done) && t - Math.max(lastInput, doneT) > IDLE) {
-        user = false; pre.on = false; marks[0].out = Math.min(marks[0].out, t); if (job.on) { job.on = false; job.ver++; if (haul) haul.setZone(job.x, job.z, 0); }
+        user = false; halted = false; pre.on = false; marks[0].out = Math.min(marks[0].out, t); if (job.on) { job.on = false; job.ver++; if (haul) haul.setZone(job.x, job.z, 0); }
       }
+      // the pit is levelled once the bucket is out of the ground (a finished zone to its floor, a stopped one where it was cut)
+      if (trimWant && step !== 'lower' && step !== 'drag' && step !== 'curl') { finishPit(trimWant === 1); trimWant = 0; }
       if (!user && !op.on && (step === 'idle')) autopilot();
       if (haul) haul.setExcavator(body.x, body.z);
       frameN++; run(dt);
@@ -1173,13 +1330,17 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     qa: { get lastF() { return lastF; }, get lowLock() { return lowLock; }, cur, tg, vel, ARM, cyl, cvel, ctg, hinge, lift: qaLift, bayWhy: () => site.bay && { sc: haul.staticClear(site.bay), off: zoneOffBay(site.bay, body.x, body.z), same: site.bay === haul.bay }, get load() { return load; }, set load(v) { load = v; }, get stepName() { return step; }, zfloor, diggable, bayArc, lowest,
       introCancel: () => introCancel(),
       corner(x, z) { const p = { x, z }, c = clampCorner(p); addCorner(p.x, p.z); return [p.x, p.z, c]; },
-      box(ax, az, bx, bz) { rect(ax, az, bx, bz); return closeZone(); },
+      // box / click: the same path as the pointer (snapped rectangle, fitted to workable ground), started; rect / rectAt: the rectangle only (a copy), null when nothing fits
+      box(ax, az, bx, bz) { if (!rectFor(ax, az, bx, bz)) return false; return commitRect(); },
+      click(x, z) { if (!rectFor(x, z)) return false; return commitRect(); },
+      rect(ax, az, bx, bz) { const ok = bz === undefined ? rectFor(ax, az) : rectFor(ax, az, bx, bz), rc = draw.rc; const o = ok ? { x0: rc.x0, z0: rc.z0, x1: rc.x1, z1: rc.z1, floor: rc.floor, top: rc.top, vol: rc.vol } : null; draw.rc.on = draw.rc.prev = false; draw.ver++; return o; },
+      trim: () => { if (trimWant) { finishPit(trimWant === 1); trimWant = 0; } }, get trimWant() { return trimWant; },
       close: () => closeZone(), cancel: () => cancelDraw(), stop: () => stopJob(),
       forceUser(v) { user = !!v; lastInput = clock(); } },
     dispose() {
       canvas.removeEventListener('pointerdown', onDown); canvas.removeEventListener('pointermove', onMove);
       canvas.removeEventListener('pointerup', onUp); canvas.removeEventListener('pointercancel', onCancel);
-      canvas.removeEventListener('pointerleave', onLeave); canvas.removeEventListener('dblclick', onDbl);
+      canvas.removeEventListener('pointerleave', onLeave);
       window.removeEventListener('keydown', onKey);
       loadGeo.dispose(); loadMat.dispose(); heap.userData.geos.forEach(g => g.dispose()); heap.children[0].material.dispose();
     },
