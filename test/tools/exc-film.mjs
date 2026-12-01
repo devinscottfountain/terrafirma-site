@@ -17,25 +17,25 @@ async function open() {
   await p.goto(`${ORIGIN}/test/home.html?qa&demo=0&solseed=7`, { waitUntil: 'load', timeout: 240000 });
   await p.waitForFunction(() => window.TFSolutions?.sol && window.TFSolutions.warmed !== false, null, { timeout: 180000 });
   await p.evaluate(() => document.querySelector('.sol').scrollIntoView());
-  await p.click('button[data-tab="orchestration"]').catch(() => {});
+  await p.click('button[data-tab="execution"]').catch(() => {});
   await p.waitForTimeout(2500);
   return p;
 }
 // the visitor zone is drawn once the machine has settled (20 s of autopilot first, as in check-exc-motion.mjs)
-const zoneJS = `(() => { const q = window.TFSolutions.sol.qa.dig.qa; q.forceUser(true); for (const [x, z] of [[-7, 3], [-3, 3], [-3, 7], [-7, 7]]) q.corner(x, z); q.close(); })()`;
+const zoneJS = `(() => { const q = window.TFSolutions.sol.qa.dig.qa; q.forceUser(true); for (const [x, z] of ${process.env.ZONE || '[[-7, 3], [-3, 3], [-3, 7], [-7, 7]]'}) q.corner(x, z); q.close(); })()`;
 
 // pass 1: record
 let p = await open();
-const rec = await p.evaluate(async ({ mode, zoneJS }) => {
+const rec = await p.evaluate(async ({ mode, zoneJS, secs }) => {
   const s = window.TFSolutions.sol, d = s.qa.dig, q = d.qa; window.gsap?.ticker?.sleep?.(); s.stop?.();
   const R = [], dt = 1 / 30; let zoned = false;
-  for (let i = 0; i < (mode === 'zone' ? 100 : 46) * 30; i++) {
+  for (let i = 0; i < (mode === 'zone' ? secs : 46) * 30; i++) {
     if (mode === 'zone' && !zoned && i >= 20 * 30) { eval(zoneJS); zoned = true; }
     s.renderNow(dt);
     R.push([i, q.stepName, q.cur.sw, q.cur.r, q.load]);
   }
   return R;
-}, { mode, zoneJS });
+}, { mode, zoneJS, secs: +(process.env.SECS || 100) });
 await p.context().close();
 // bucket cycle: from a drag start (after a dump, or the first one after the zone) to the next drag start after the next dump; the second such cycle
 const T = rec, drs = [];
@@ -44,7 +44,7 @@ const dumpAfter = i => { for (let j = i; j < T.length; j++) if (T[j][1] === 'dum
 const cyc = []; let lastDump = -1;   // [first drag start after a dump, the first one after the next dump]
 for (let k = 0; k < drs.length; k++) { const dpi = dumpAfter(drs[k]); if (dpi < 0) break; if (dpi === lastDump) continue; lastDump = dpi; const n = drs.findIndex(x => x > dpi); if (n < 0) break; cyc.push([drs[k], drs[n]]); }
 console.log('record', T.length, 'frames, drag starts', drs.length, 'cycles', JSON.stringify(cyc));
-const [a, e] = mode === 'zone' ? (cyc.find(c => c[0] >= 20 * 30 + 30) || cyc[1]) : (cyc[1] || cyc[0]);   // zone: first cycle that starts after the zone was drawn
+const [a, e] = mode === 'zone' ? (cyc.find(c => c[0] >= 20 * 30 + 30 + (+process.env.AFTER || 0) * 30) || cyc[1]) : (cyc[1] || cyc[0]);   // zone: first cycle that starts after the zone was drawn
 // phase points (frame indices)
 const dragEnd = (() => { let j = a; for (let i = a; i < e; i++) if (T[i][1] === 'drag') j = i; return j; })();   // last drag frame before the dump
 const swS = (() => { for (let i = dragEnd; i < e; i++) if (T[i][1] === 'swing') return i; return dragEnd + 5; })();

@@ -641,12 +641,13 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
         break;
       case 'reach': {   // out over the bite: swing, stick out, boom set and the bucket to its digging angle, all at once
         digSw = bearing(op.x, op.z); tg.sw = digSw; hoverPose(digSw);
+        if (load > CAP * 0.15 && Math.abs(cur.r - tg.r) > 3) tg.ph = PH.carry;   // (a repeat pass with a loaded bucket: it stays curled while the stick reaches out and opens only over the last 3 m, so the heap is not tipped back into the cut)
         if ((Math.abs(wrap(cur.sw - digSw)) < 0.3 && Math.abs(cur.r - tg.r) < 1.2 && cur.y - tg.y < 1.5) || stepT > 6) { site.spins = 0; go('lower'); }
         break;
       }
       case 'lower': {   // the teeth down to the cut as the swing settles; the stroke starts the moment they are at the ground
         digSw = bearing(op.x, op.z); tg.sw = digSw; strokeAt(0, digSw, sk); tg.r = sk.r; tg.y = sk.y; tg.ph = PH.dig;
-        if ((tip.y - ground(tip.x, tip.z) < 0.45 && Math.abs(wrap(cur.sw - digSw)) < 0.05 && Math.abs(vel.sw) < 0.2 && Math.abs(cur.r - sk.r) < 0.6 && cvel[0] > -0.02) || stepT > 3) { kT = 0; op.took = 0; go('drag'); }
+        if ((tip.y - ground(tip.x, tip.z) < 0.45 && Math.abs(wrap(cur.sw - digSw)) < 0.05 && Math.abs(vel.sw) < 0.2 && Math.abs(cur.r - sk.r) < 0.6 && cvel[0] > -0.02 && cur.ph < PH.dig + 0.2) || stepT > 3) { kT = 0; op.took = 0; go('drag'); }
         break;
       }
       case 'drag': {   // the stroke: stick in from 40 degrees out to vertical, the bucket curling, the boom holding the depth
