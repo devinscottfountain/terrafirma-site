@@ -1,5 +1,5 @@
 // shot-plan.mjs: contact sheets of the Planning sequence (software GL, so a look at composition and colour, not timing).
-//   node test/shot-plan.mjs            -> test/out/plan/plan-desktop.png (12 frames, 1440 x 900 stage), plan-phone.png (6 frames, 390 x 844), plan-switch.png (Planning at 16 s -> Execution, 4 frames)
+//   node test/shot-plan.mjs            -> test/out/plan/plan-desktop.png (12 frames, 1440 x 900 stage), plan-phone.png (6 frames, 390 x 844), plan-switch.png (Planning at 16 s -> Execution, 4 frames), plan-transition.png (t = 0 to 7.5, 12 frames), plan-simulate.png (the simulate step, 12 frames)
 // Needs ImageMagick (montage). Each frame has its time and step name burned in (top left).
 import { launch, serve, ORIGIN } from './lib-route.mjs';
 import { execFileSync } from 'node:child_process';
@@ -32,6 +32,13 @@ const browser = await launch();
   for (const t of [0.4, 1.2, 2.4, 3.5, 5, 7, 8.5, 11, 13.5, 16, 19, 21.4]) { const step = await stamp(page, t), f = path.join(tmp, `d-${t}.png`); await frame(page, f, `t = ${t.toFixed(1)} s   step ${NAMES[step]}`); files.push(f); }
   sheet(files, 3, 720, path.join(OUT, 'plan-desktop.png')); await page.context().close();
 }
+{ // the drawing to the terrain (t = 0 to 7.5: the sheet, the tilt, the rise) and the simulate step (12.5 to 21.5): 12 frames each
+  const page = await boot(browser, 'stage', { width: 1440, height: 900 });
+  for (const [name, t0, t1] of [['plan-transition.png', 0, 7.5], ['plan-simulate.png', 12.6, 21.4]]) {
+    const files = []; for (let k = 0; k < 12; k++) { const t = t0 + (t1 - t0) * k / 11, step = await stamp(page, t), f = path.join(tmp, `${name}-${k}.png`); await frame(page, f, `t = ${t.toFixed(2)} s   step ${NAMES[step]}`); files.push(f); }
+    sheet(files, 3, 720, path.join(OUT, name)); }
+  await page.context().close();
+}
 { // phone: 6 frames
   const page = await boot(browser, 'phone', { width: 390, height: 844 }), files = [];
   for (const t of [1.2, 4, 8.5, 13.5, 17.5, 21.4]) { const step = await stamp(page, t), f = path.join(tmp, `p-${t}.png`); await frame(page, f, `t = ${t.toFixed(1)} s  ${NAMES[step]}`); files.push(f); }
@@ -46,4 +53,4 @@ const browser = await launch();
   sheet(files, 3, 720, path.join(OUT, 'plan-switch.png')); await page.context().close();
 }
 await browser.close();
-console.log('wrote', ['plan-desktop.png', 'plan-phone.png', 'plan-switch.png'].map(f => path.join(OUT, f)).join('\n      '));
+console.log('wrote', ['plan-desktop.png', 'plan-transition.png', 'plan-simulate.png', 'plan-phone.png', 'plan-switch.png'].map(f => path.join(OUT, f)).join('\n      '));

@@ -3,7 +3,8 @@
 //   node test/check-plan.mjs [--phone]
 // Node side (no GL): step boundaries, the machines' footprints (inside the site boundary and clear of each other for every t, 0.05 s apart).
 // Page side (software GL): the sequence is a pure function of t (seek and play give the same camera, ground and machines), contours sit on the
-// ground, the end frame is FLAT at the target level inside the boundary with no tint (JS and GPU), cut and fill volumes balance, the site and the machines are big enough on screen, nothing leaves the site, the program count is flat, no NaN, both events.
+// ground, the drawing becomes the terrain as ONE object (width only grows, its centre does not move, no kink in the camera at 2.5), the excavators' arms are calm (cycle >= 2.2 s, swing < 95 deg/s at 120 Hz, no spikes,
+// every dump lands in the bed of the truck stopped under the bucket), the end frame is FLAT at the target level inside the boundary with no tint (JS and GPU), cut and fill volumes balance, the site and the machines are big enough on screen, nothing leaves the site, the program count is flat, no NaN, both events.
 import { launch, serve, ORIGIN } from './lib-route.mjs';
 import * as MACH from '../solutions/sol-plan-mach.js';
 import { inSite } from '../solutions/sol-plan-surf.js';
@@ -26,7 +27,7 @@ const ok = (name, pass, info = '') => { rows.push(`${pass ? 'PASS' : 'FAIL'}  ${
 
 // ---------------------------------------------------------------- node: machines (footprints on the ground plane)
 {
-  const m = MACH.makeMach(), B = MACH.makeBodies(), names = ['exc', 'house', 'A.tractor', 'A.trailer', 'B.tractor', 'B.trailer', 'dozer', 'roller'];
+  const m = MACH.makeMach(), B = MACH.makeBodies(), names = MACH.BODY_NAMES, PARTS = new Set(['0,1', '2,3', '4,5', '6,7', '8,9', '10,11']);   // (parts of one machine: tracks and house, tractor and trailer)
   const corners = b => { const c = Math.cos(b.yaw), s = Math.sin(b.yaw); return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, d]) => [b.x + a * b.hx * c + d * b.hz * s, b.z - a * b.hx * s + d * b.hz * c]); };
   const gap = (A, Bb) => {   // oriented boxes, separating axis: the largest gap (m), negative = overlap depth
     const pa = corners(A), pb = corners(Bb); let g = -1e9;
@@ -41,12 +42,13 @@ const ok = (name, pass, info = '') => { rows.push(`${pass ? 'PASS' : 'FAIL'}  ${
     MACH.planMachines(tau, m); MACH.bodiesAt(m, B); n++;
     for (let i = 0; i < B.length; i++) { if (![B[i].x, B[i].z, B[i].yaw].every(Number.isFinite)) nan++;
       for (let j = i + 1; j < B.length; j++) {
-        if ((i === 0 && j === 1) || (i === 2 && j === 3) || (i === 4 && j === 5)) continue;   // parts of one machine
+        if (PARTS.has(i + ',' + j)) continue;
         const g = B[i].round || B[j].round ? (B[i].round ? circ(B[i], B[j]) : circ(B[j], B[i])) : gap(B[i], B[j]);
         if (g < minGap) { minGap = g; minPair = names[i] + '|' + names[j]; minT = tau; } }
       const pts = B[i].round ? [[B[i].x - B[i].hx, B[i].z - B[i].hx], [B[i].x + B[i].hx, B[i].z + B[i].hx]] : corners(B[i]);
       for (const p of pts) if (!inSite(p[0], p[1], 0)) { oob++; oobAt = names[i] + '@' + tau.toFixed(2); } }
   }
+  ok('machines: 15 bodies (2 excavators, 4 trucks, 2 dozers, 1 roller), at least 3 work fronts on different hill-to-valley pairings', B.length === 15 && MACH.FRONTS.length >= 2 && new Set(MACH.FRONTS.map(F => F.pair).concat(MACH.DOZERS.map((D, i) => 2 + i))).size >= 3, `${B.length} bodies, fronts on pairings ${MACH.FRONTS.map(F => F.pair)} + dozers on 2, 3`);
   ok('machines: no two bodies overlap (every 0.05 s of the 9 s sim)', minGap > 0.25, `closest ${minPair} gap ${minGap.toFixed(2)} m at tau ${minT.toFixed(2)}, ${n} samples`);
   ok('machines: every footprint corner inside the site boundary', oob === 0 && nan === 0, `out ${oob} ${oobAt} nan ${nan}`);
 }
@@ -60,12 +62,12 @@ await page.evaluate(() => { document.getElementById('solutions').scrollIntoView(
 const prog0 = await page.evaluate(() => window.TFSolutions.sol.stats.programs);
 
 const R = await page.evaluate(async ({ TOTAL, RUN, phone }) => {
-  const S = window.TFSolutions.sol, q = S.qa, P = q.plan, out = {}, fin = v => Number.isFinite(v);
+  const S = window.TFSolutions.sol, q = S.qa, P = q.plan, out = {}, fin = v => Number.isFinite(v), ML = () => P.mach.filter(Boolean);   // all the plan's machines (9 on desktop, 5 on phones)
   S.stop(); S.setMode(0, true); S.renderNow(1 / 60, 3);   // in Planning: the world is frozen, the clock runs from here
   const set = d => window.dispatchEvent(new CustomEvent('tf:solutions-plan-set', { detail: d }));
   const at = t => { set({ t, playing: false }); S.renderNow(1 / 60, 1); };
   const SP = [[-20, -30], [0, -20], [30, -30], [45, -25], [-25, -5], [8, -8], [30, -20], [2, 6], [-10, 12], [40, 10], [20, 18], [-30, 20]];   // sample points (in the site)
-  const snap = () => { const c = S.camState(), o = { cam: c.p.concat(c.d, [c.fov]), h: SP.map(([x, z]) => P.dispAt(x, z)), u: q.U.uPlanA.value.toArray().concat(q.U.uPlanB.value.toArray()), m: [q.exc, q.loader, q.roller, q.trucks[0], q.trucks[1]].flatMap(m => m.root.position.toArray().concat([m.root.rotation.y])) }; return o; };
+  const snap = () => { const c = S.camState(), o = { cam: c.p.concat(c.d, [c.fov]), h: SP.map(([x, z]) => P.dispAt(x, z)), u: q.U.uPlanA.value.toArray().concat(q.U.uPlanB.value.toArray()), m: ML().flatMap(m => m.root.position.toArray().concat([m.root.rotation.y])) }; return o; };
   const maxd = (a, b) => a.reduce((m, v, i) => Math.max(m, Math.abs(v - b[i])), 0);
 
   // 1) pure function of t: seek versus play from 0
@@ -95,7 +97,20 @@ const R = await page.evaluate(async ({ TOTAL, RUN, phone }) => {
   const corners = []; for (let k = 0; k < 4; k++) { const x = PL.PLAN.bx + ((k & 1) ? 1 : -1) * PL.PLAN.bhx, z = PL.PLAN.bz + ((k & 2) ? 1 : -1) * PL.PLAN.bhz; corners.push(new THREE.Vector3(x, P.dispAt(x, z), z)); }
   out.width = {}; for (const t of [4, 6, 9, 11, 14, 19]) { at(t); const b = proj(corners); out.width[t] = b[1] - b[0]; }
   const mlen = m => { m.root.updateMatrixWorld(true); const bb = new THREE.Box3().setFromObject(m.root), pts = []; for (let k = 0; k < 8; k++) pts.push(new THREE.Vector3(k & 1 ? bb.max.x : bb.min.x, k & 2 ? bb.max.y : bb.min.y, k & 4 ? bb.max.z : bb.min.z)); const b = proj(pts); return Math.max(b[1] - b[0], b[3] - b[2]); };
-  out.mlen = {}; for (const t of [14, 15, 16, 17, 18]) { at(t); out.mlen[t] = { exc: mlen(q.exc), t0: mlen(q.trucks[0]), t1: mlen(q.trucks[1]) }; }
+  out.mlen = {}; for (const t of [14, 16, 18, 20]) { at(t); out.mlen[t] = ML().map(m => mlen(m)); }
+  // the drawing to the terrain as one object: the boundary's screen box and the aim point every 1/20 s over 0 to 9 s (the sheet, the tilt, the rise)
+  const pr = (cm, pts) => { let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const v of pts) { const w = v.clone().project(cm), X = (w.x + 1) / 2 * innerWidth, Y = (1 - w.y) / 2 * innerHeight; x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); } return [x0, x1, y0, y1]; };   // (the page camera itself, lens shift included)
+  const cs = () => corners.map(c => new THREE.Vector3(c.x, P.dispAt(c.x, c.z), c.z));   // the boundary's corners at the heights shown now
+  { const aim = new THREE.Vector3(PL.PLAN.bx, PL.PLAN.yref, PL.PLAN.bz), W = [], H = [], CX = [], AX = [], AY = [], pitch = [];
+    for (let t = 0; t <= 9.001; t += 0.05) { at(t); const cm = q.camera; const b = pr(cm, cs()); W.push(b[1] - b[0]); H.push(b[3] - b[2]); CX.push((b[0] + b[1]) / 2);
+      const a = aim.clone().project(cm); AX.push((a.x + 1) / 2 * innerWidth); AY.push((1 - a.y) / 2 * innerHeight); }
+    at(0); const b0 = pr(q.camera, cs()); const kinks = {}; for (const k of [2.5, 4.4, 5.2, 7.4]) { const i = Math.round(k / 0.05); kinks[k] = Math.abs((W[i] - W[i - 1]) - (W[i + 1] - W[i])); }
+    let down = 0; for (let i = 1; i < W.length; i++) if (i * 0.05 <= 6 && W[i] < W[i - 1] - 0.5) down = Math.max(down, W[i - 1] - W[i]);
+    const rng = a => Math.max(...a) - Math.min(...a);
+    out.one = { w0: W[0], h0: H[0], w25: W[50], w52: W[104], w9: W[180], down, kinks, rangeAimX: rng(AX.slice(0, 150)), rangeAimY: rng(AY.slice(0, 150)), rangeCX: rng(CX.slice(0, 150)), x0: b0[0], x1: b0[1], y0: b0[2], y1: b0[3], growth: W[104] / W[50], wMax: Math.max(...W) };
+    // the contour weight and brightness: the same opacity in the drawing and on the terrain (both with no tint), and the sheet's own fade out by the end of the tilt
+    at(2.2); const c1 = P.lineSets[0].mat.uniforms.uOpacity.value, w1 = P.lineSets[0].mat.uniforms.uW.value; at(8.0); const c2 = P.lineSets[0].mat.uniforms.uOpacity.value, w2 = P.lineSets[0].mat.uniforms.uW.value;
+    out.one.contour = [c1, c2, w1, w2]; at(4.2); out.one.sheet42 = q.hudState.plan.sheet || 0; at(0.5); out.one.sheet05 = q.hudState.plan.sheet || 0; }
   at(17); out.mid = { prog: q.U.uPlanA.value.y, tint: q.U.uPlanA.value.z, flowVis: P.stream.visible };   // mid step 3: material is moving and the tint is on
 
   // 3b) the band: every 0.25 s, the highest and lowest on-screen point of the boundary (rim and grid at the displayed heights), the machines, the labels and the sheet,
@@ -110,7 +125,7 @@ const R = await page.evaluate(async ({ TOTAL, RUN, phone }) => {
       at(t); const cm = q.camera, v = []; const add = (x, y, z, dy0, dy1, tag) => { pt.set(x, y, z).project(cm); const Y = (1 - pt.y) / 2 * Hh; v.push([Y + dy0, Y + dy1, tag, (pt.x + 1) / 2 * W]); };
       for (const [x, z] of rim) add(x, P.dispAt(x, z), z, -3, 3, 'rim');
       let xs0 = 1e9, xs1 = -1e9; for (const [x, z] of rim) { pt.set(x, P.dispAt(x, z), z).project(cm); const X = (pt.x + 1) / 2 * W; xs0 = Math.min(xs0, X); xs1 = Math.max(xs1, X); } wMin = Math.min(wMin, xs1 - xs0); if (t >= 6 && t <= 19) wMax = Math.max(wMax, 0);
-      for (const m of [q.exc, q.loader, q.roller, q.trucks[0], q.trucks[1]]) { if (!m.root.visible) continue; m.root.updateMatrixWorld(true); const bb = new THREE2.Box3().setFromObject(m.root); for (let k = 0; k < 8; k++) add(k & 1 ? bb.max.x : bb.min.x, k & 2 ? bb.max.y : bb.min.y, k & 4 ? bb.max.z : bb.min.z, 0, 0, 'machine'); }
+      for (const m of ML()) { if (!m.root.visible) continue; m.root.updateMatrixWorld(true); const bb = new THREE2.Box3().setFromObject(m.root); for (let k = 0; k < 8; k++) add(k & 1 ? bb.max.x : bb.min.x, k & 2 ? bb.max.y : bb.min.y, k & 4 ? bb.max.z : bb.min.z, 0, 0, 'machine'); }
       const hs = q.hudState.plan, sa = hs.sheet || 0;
       if (sa > 0.01) { v.push([hs.rect[1], hs.rect[3], 'sheet', 0]); }
       const T = hs.target; if (T.a > 0.01) v.push([T.p[1] - 3, T.p[1] + 44, 'target label', 0]);
@@ -122,11 +137,11 @@ const R = await page.evaluate(async ({ TOTAL, RUN, phone }) => {
   }
 
   // 4) nothing leaves the site: machine boxes (every 0.5 s of the sim, the real objects), stream points and their destinations
-  const bx = new THREE.Box3(), m5 = [q.exc, q.loader, q.roller, q.trucks[0], q.trucks[1]]; let outM = 0, worstOut = 0;
-  for (let t = 12.5; t <= RUN + 0.001; t += 0.5) { at(t); for (const m of m5) { m.root.updateMatrixWorld(true); bx.setFromObject(m.root); const dx = Math.max(PL.PLAN.bx - PL.PLAN.bhx - bx.min.x, bx.max.x - (PL.PLAN.bx + PL.PLAN.bhx), 0), dz = Math.max(PL.PLAN.bz - PL.PLAN.bhz - bx.min.z, bx.max.z - (PL.PLAN.bz + PL.PLAN.bhz), 0); worstOut = Math.max(worstOut, dx, dz); if (dx > 0.5 || dz > 0.5) outM++; } }
+  const bx = new THREE.Box3(), m5 = ML(); let outM = 0, worstOut = 0, outWho = '';
+  for (let t = 12.5; t <= RUN + 0.001; t += 0.5) { at(t); for (const m of m5) { m.root.updateMatrixWorld(true); bx.setFromObject(m.root); const dx = Math.max(PL.PLAN.bx - PL.PLAN.bhx - bx.min.x, bx.max.x - (PL.PLAN.bx + PL.PLAN.bhx), 0), dz = Math.max(PL.PLAN.bz - PL.PLAN.bhz - bx.min.z, bx.max.z - (PL.PLAN.bz + PL.PLAN.bhz), 0); worstOut = Math.max(worstOut, dx, dz); if (dx > 0.5 || dz > 0.5) { outM++; outWho = `${P.mach.indexOf(m)}@${t.toFixed(1)} x ${bx.min.x.toFixed(1)}..${bx.max.x.toFixed(1)} z ${bx.min.z.toFixed(1)}..${bx.max.z.toFixed(1)}`; } } }
   const sp = P.stream.geometry.attributes.position.array, sd = P.stream.geometry.attributes.aDst.array; let outS = 0;
   for (let i = 0; i < sp.length / 3; i++) { if (!PL.inSite(sp[i * 3], sp[i * 3 + 2]) || !PL.inSite(sd[i * 2], sd[i * 2 + 1])) outS++; }
-  out.site = { outM, worstOut, outS, np: sp.length / 3 };
+  out.site = { outM, outWho, worstOut, outS, np: sp.length / 3 };
 
   // 5) no NaN on what the scene holds, over the whole loop (every 0.5 s)
   let nan = 0; for (let t = 0; t <= TOTAL; t += 0.5) { at(t); const s = snap(); for (const v of s.cam.concat(s.h, s.u, s.m)) if (!fin(v)) nan++; for (const L of P.lineSets) for (const k in L.mat.uniforms) { const v = L.mat.uniforms[k].value; if (typeof v === 'number' && !fin(v)) nan++; } }
@@ -154,6 +169,31 @@ const R = await page.evaluate(async ({ TOTAL, RUN, phone }) => {
   out.leave = { jump: jump.lines, lineVis: P.lineSets.map(s => s.mesh.visible), streamVis: P.stream.visible, machVis: opv(), world: !q.crew ? 0 : 1 };
   // two tab switches back and forth (programs below)
   S.setMode(0, false); S.renderNow(1 / 60, 100); S.setMode(1, false); S.renderNow(1 / 60, 100); out.digVis = opv(); S.setMode(2, false); S.renderNow(1 / 60, 100);
+
+  // 9) the arms: every excavator's joints at 120 Hz over the whole simulate step (the machines seated on the ground of that time, through the setArm calls the scene makes)
+  { const EX = [q.exc].concat(P.extras.exc), rec = EX.map(() => []), orig = EX.map(m => m.setArm);
+    EX.forEach((m, i) => { m.setArm = function (...a) { rec[i].push(a.slice(0, 4)); return orig[i].apply(this, a); }; });
+    const N = Math.round(9 * 120); for (let k = 0; k <= N; k++) { P.seatAt(12.5 + k / 120); }
+    EX.forEach((m, i) => { m.setArm = orig[i]; });
+    // (a seat call may set the arm once per call: one row per sample)
+    const med = (a, i, w) => { const v = []; for (let k = Math.max(0, i - w); k <= Math.min(a.length - 1, i + w); k++) v.push(a[k]); v.sort((x, y) => x - y); return v[v.length >> 1]; };
+    out.arm = rec.map((R, ei) => {
+      const A = R.length, o = { n: A, joint: [0, 0, 0], swingDeg: 0, swingRate: 0, spike: 0, spikeAt: '', cyc: [], rate: 0 };
+      for (let j = 0; j < 4; j++) { const x = R.map(r => r[j]), d1 = []; for (let i = 1; i < A; i++) d1.push(Math.abs(x[i] - x[i - 1]));
+        if (j < 3) o.joint[j] = Math.max(...d1); else { o.swingDeg = Math.max(...d1) * 180 / Math.PI; o.swingRate = o.swingDeg * 120; }
+        // second difference against the local median step (+ a floor of 0.15 of the joint's own peak step: a hold has no median)
+        const pk = Math.max(...d1); for (let i = 1; i + 1 < A; i++) { const d2 = Math.abs((x[i + 1] - x[i]) - (x[i] - x[i - 1])), lim = 3 * Math.max(med(d1, i, 30), 0.15 * pk); if (d2 > lim && d2 > 1e-4) { o.spike++; o.spikeAt = `j${j}@${(i / 120).toFixed(2)}`; } } }
+      // cycle length: the swing crossing its middle upward
+      const sw = R.map(r => r[3]), mid = (Math.max(...sw) + Math.min(...sw)) / 2, up = []; for (let i = 1; i < A; i++) if (sw[i - 1] < mid && sw[i] >= mid) up.push(i / 120);
+      o.cyc = up.slice(1).map((t, i) => t - up[i]); o.ups = up.length; o.range = (Math.max(...sw) - Math.min(...sw)) * 180 / Math.PI; return o; });
+    // dumps: at each excavator's dump times, the bucket tip is in the bed of the truck stopped under it (and every moving truck is somewhere else)
+    const MA = await import('/solutions/sol-plan-mach.js'), HM = await import('/solutions/sol-machines.js'), HB = HM.HAUL.bed, THREE3 = THREE, pt = new THREE3.Vector3();
+    const trucks = [[q.trucks[0], q.trucks[1]], P.extras.trucks], excs = EX, dumps = [];
+    for (let fi = 0; fi < excs.length; fi++) { const times = MA.dumpTimes(MA.FRONTS[fi], []);
+      for (const tau of times) { P.seatAt(12.5 + tau); excs[fi].root.updateMatrixWorld(true); excs[fi].tip.getWorldPosition(pt); let best = 1e9, which = -1, stopped = 0;
+        for (let j = 0; j < 2; j++) { const T = P.M.tr[fi * 2 + j], m = trucks[fi][j]; if (T.moving) continue; stopped++; m.trailer.updateMatrixWorld(true); const l = m.trailer.worldToLocal(pt.clone()); const dx = Math.max(HB.x0 - l.x, l.x - HB.x1, 0), dz = Math.max(Math.abs(l.z) - HB.z, 0); const d = Math.hypot(dx, dz); if (d < best) { best = d; which = j; } }
+        dumps.push({ fi, tau, stopped, best, which }); } }
+    out.dumps = dumps; }
   return out;
 }, { TOTAL: 23, RUN: 21.5, phone });
 
@@ -199,14 +239,26 @@ ok('cut and fill volumes equal within 2 percent', Math.abs(R.end.cut - R.end.fil
 ok('contour lines fade out with the progress (the line shader has the fade on the contour sets)', R.fadeQ >= 1, `${R.fadeQ} sets`);
 const wmin = Math.min(...[6, 9, 11, 14, 19].map(t => R.width[t])), wTarget = phone ? 330 : 820;
 ok(`site on screen at least ${wTarget} px wide in steps 1 to 3 (t = 6 to 19)`, wmin >= wTarget, Object.entries(R.width).map(([t, w]) => `t${t}: ${w.toFixed(0)}`).join('  '));
-const m16 = R.mlen[16], mmin = Math.min(m16.exc, m16.t0, m16.t1), mT = phone ? 40 : 60;
-ok(`machines at t = 16: on-screen length at least ${mT} px (excavator, both trucks)`, mmin >= mT, `exc ${m16.exc.toFixed(0)} truck A ${m16.t0.toFixed(0)} truck B ${m16.t1.toFixed(0)} px`);
+
+{ const O = R.one;
+  ok('drawing to terrain is one object: its width only grows over 0 to 6 s (no step down over 0.5 px), no 4x jump (width at the end of the tilt is under 3.2x the drawing)', O.down < 0.5 && O.growth < 3.2 && O.wMax >= O.w0, `drawing ${O.w0.toFixed(0)} x ${O.h0.toFixed(0)} px at t = 0 (x ${O.x0.toFixed(0)}..${O.x1.toFixed(0)}, y ${O.y0.toFixed(0)}..${O.y1.toFixed(0)}), ${O.w25.toFixed(0)} at 2.5, ${O.w52.toFixed(0)} at 5.2, ${O.w9.toFixed(0)} at 9 (x${O.growth.toFixed(2)} over the tilt)`);
+  ok('the site\'s centre stays put on screen from t = 0 to 7.5 (aim point within 2 px)', O.rangeAimX < 2 && O.rangeAimY < 2, `aim moves ${O.rangeAimX.toFixed(2)} px in x, ${O.rangeAimY.toFixed(2)} px in y; the boundary's box centre x moves ${O.rangeCX.toFixed(1)} px`);
+  ok('no linear segment in the camera: the width has no kink at 2.5, 4.4, 5.2, 7.4 (slope change over one 1/20 s under 12 px)', Object.values(O.kinks).every(v => v < 12), JSON.stringify(O.kinks, (k, v) => (typeof v === 'number' ? +v.toFixed(2) : v)));
+  ok('contours: the same opacity in the drawing (2.2 s) and on the terrain (8 s), and the same width', Math.abs(O.contour[0] - O.contour[1]) < 0.01 && Math.abs(O.contour[2] - O.contour[3]) < 1e-6, `opacity ${O.contour[0].toFixed(3)} / ${O.contour[1].toFixed(3)}, width ${O.contour[2]} / ${O.contour[3]}`);
+  ok('the sheet is on in the drawing (0.5 s) and gone by the end of the tilt (4.2 s)', O.sheet05 > 0.9 && O.sheet42 < 0.05, `sheet ${O.sheet05.toFixed(2)} -> ${O.sheet42.toFixed(2)}`); }
+ok(`machines: ${phone ? 5 : 9} in the plan, each at least ${phone ? 40 : 70} px long on screen at t = 14, 16, 18, 20`, R.mlen[16].length === (phone ? 5 : 9) && Object.values(R.mlen).every(a => Math.min(...a) >= (phone ? 40 : 70)), Object.entries(R.mlen).map(([t, a]) => `t${t}: ${a.map(v => v.toFixed(0)).join(' ')}`).join('  '));
+R.arm.forEach((a, i) => {
+  const nm = 'excavator ' + 'AB'[i];
+  ok(`${nm}: calm arm at 120 Hz: swing under 95 deg/s and under 3 deg per sample, boom / stick / bucket under 0.05 rad per sample`, a.swingRate < 95 && a.swingDeg < 3 && a.joint.every(v => v < 0.05), `swing peak ${a.swingRate.toFixed(0)} deg/s (${a.swingDeg.toFixed(2)} deg per sample, range ${a.range.toFixed(0)} deg), per-sample joints ${a.joint.map(v => v.toFixed(4)).join(' ')} rad`);
+  ok(`${nm}: no spikes in the second difference (no jump over 3x the local median step), no NaN`, a.spike === 0, `${a.spike} spikes ${a.spikeAt} over ${a.n} samples`);
+  ok(`${nm}: every arm cycle at least 2.2 s`, a.cyc.length >= 2 && Math.min(...a.cyc) >= 2.2 - 1e-6, `cycles ${a.cyc.map(v => v.toFixed(2)).join(' ')} s (${a.ups} in 9 s)`); });
+{ const D = R.dumps; ok('every dump: the bucket tip is inside the bed footprint of the truck stopped under it (within 15 cm), exactly one truck is stopped there', D.length >= (phone ? 3 : 6) && D.every(d => d.best < 0.15 && d.stopped === 1), D.map(d => `${'AB'[d.fi]}@${d.tau.toFixed(2)}: ${d.best.toFixed(2)} m (${d.stopped} stopped)`).join('  ')); }
 ok('mid step 3 (17 s): tint on, material streaming', R.mid.tint > 0.3 && R.mid.flowVis === true && R.mid.prog > 0.05 && R.mid.prog < 0.95, `prog ${f(R.mid.prog, 2)} tint ${f(R.mid.tint, 2)}`);
 if (R.band.over) {
   ok('band: for every t (0.25 s steps) the highest point of the site, machines, labels and sheet is below the heading bottom + 24 px', R.band.hi >= R.band.topLim - 0.5, `highest ${R.band.hi.toFixed(1)} px (${R.band.hiAt}) against limit ${R.band.topLim.toFixed(1)} (heading bottom ${R.band.hb.toFixed(1)})`);
   ok('band: for every t the lowest point is above the cards top minus the controls reserve', R.band.lo <= R.band.botLim + 0.5, `lowest ${R.band.lo.toFixed(1)} px (${R.band.loAt}) against limit ${R.band.botLim.toFixed(1)} (cards ${R.band.cardTop.toFixed(1)} - reserve ${R.band.reserve})`);
 }
-ok('nothing leaves the site: machine boxes inside the boundary (+0.5 m), stream points and destinations inside', R.site.outM === 0 && R.site.outS === 0, `machine boxes out ${R.site.outM} (worst ${f(R.site.worstOut, 2)} m), stream points out ${R.site.outS} of ${R.site.np}`);
+ok('nothing leaves the site: machine boxes inside the boundary (+0.5 m), stream points and destinations inside', R.site.outM === 0 && R.site.outS === 0, `machine boxes out ${R.site.outM} ${R.site.outWho} (worst ${f(R.site.worstOut, 2)} m), stream points out ${R.site.outS} of ${R.site.np}`);
 ok('no NaN (camera, ground heights, uniforms, machines, line uniforms) over the loop', R.nan === 0, `nan ${R.nan}`);
 const ev = R.ev;
 ok('event tf:solutions-plan: contract fields, dur 23, days 9, <= 10/s plus one per step change', ev.fields && ev.dur === 23 && ev.days === 9 && ev.perSec <= 11.5 && ev.stepsSeen.includes(0) && ev.stepsSeen.includes(1), `${ev.n} events in 3 s (${f(ev.perSec, 1)}/s), steps seen ${ev.stepsSeen}`);
@@ -214,7 +266,7 @@ ok('event tf:solutions-plan-set: {step: 2} jumps to 7.5 and plays; {t, playing: 
 ok('clock: stopped while another tab is up, restarts at 0 on entering', R.clock.tAway === R.clock.tAway2 && R.clock.tBack < 1.6 && R.clock.tBack > 0, JSON.stringify(R.clock));
 ok('leaving at t = 16: line weights ease out (no per-frame jump over 0.15), nothing of Planning stays on', R.leave.jump < 0.15 && R.leave.lineVis.every(v => v === false) && R.leave.streamVis === false && R.leave.machVis.every(v => v === 1), `jump ${f(R.leave.jump, 3)} lines ${R.leave.lineVis} stream ${R.leave.streamVis} machines ${R.leave.machVis}`);
 ok('back in the dig (Execution): live machines as before Planning existed (same chase-cam fade: roller out of view)', JSON.stringify(R.digVis) === (phone ? '[1,1,1,1,1]' : '[1,1,0,1,1]'), JSON.stringify(R.digVis));   // the pattern the code before this change gives in the dig view (measured)
-ok('program count flat: after warm-up vs after the loop and tab switches', prog0 === prog1, `${prog0} -> ${prog1}`);
+ok('no new programs (20 after warm-up as before Planning grew its crew) and flat: after warm-up vs after the loop and tab switches', prog0 === prog1 && prog1 <= 20, `${prog0} -> ${prog1}`);
 for (const t of Object.keys(G)) {
   const g = G[t];
   ok(`GPU parity at t = ${t}: chunk vs JS mirror within 2 mm, finite`, g.dCur < 2e-3 && g.dTgt < 2e-3 && g.nan === 0, `current ${f(g.dCur, 5)} target ${f(g.dTgt, 5)} over ${g.n} points`);

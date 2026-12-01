@@ -1,8 +1,8 @@
 // sol-plan.js: the Planning sequence (scene mode 0). A self-playing loop with its own clock, four steps:
-//   0 Drawing  (0 to 2.5 s)   a flat 2D site drawing from straight above: contour lines draw on, site boundary, sheet border and title
-//   1 Terrain  (2.5 to 7.5)   the camera tilts into 3D while the ground rises out of the drawing; the contours stay on the surface
+//   0 Drawing  (0 to 2.5 s)   a flat 2D site drawing from straight above, as big as the band allows: contour lines draw on, site boundary, sheet border and title
+//   1 Terrain  (2.5 to 7.5)   ONE object that never changes identity: the flat sheet tilts back (pitch only, 2.5 to 5.2), then the relief rises out of it (4.4 to 7.4); the contours stay on the surface
 //   2 Cut/fill (7.5 to 12.5)  the target grade (ONE flat level, the area mean, so cut = fill) appears; the ground tints red above it, blue below it
-//   3 Simulate (12.5 to 21.5) our machines carry it out in four hill-into-valley pairings; material streams cut to fill, red lowers, blue rises, the site ends flat
+//   3 Simulate (12.5 to 21.5) our machines carry it out in four hill-into-valley pairings, work fronts spread over the whole site; material streams cut to fill, red lowers, blue rises, the site ends flat
 // then a 1.5 s hold on the end frame and the loop restarts (23 s). Everything on screen is a pure function of the sequence time t
 // (planState below, the surface in sol-plan-surf.js, the machines in sol-plan-mach.js), so a seek or a jump needs no history. The only
 // live input is the edit field (the visitor's dig), which solutions.js freezes while Planning is up. Nothing leaves the site boundary.
@@ -11,19 +11,17 @@ import { PLAN, PAIR, SURF_GLSL, planDisp, planCur, planExist, planLevel, inSite,
 import { lineSet, LINE_VS } from './sol-fx.js';
 import { solveArm } from './sol-game.js';
 import { HAUL } from './sol-machines.js';
-import { DUR, MS, EXC, TRK, makeMach, planMachines } from './sol-plan-mach.js';
+import { DUR, MS, FRONTS, TRK, makeMach, planMachines, pairProg } from './sol-plan-mach.js';
 
 export const STEP_T = [0, 2.5, 7.5, 12.5], STEP_END = [2.5, 7.5, 12.5, 21.5];
 export const RUN = 21.5, HOLD = 1.5, TOTAL = RUN + HOLD, DAYS = 9, STEPS = 4;
 const clamp01 = v => (v < 0 ? 0 : v > 1 ? 1 : v);
 const lerp = (a, b, t) => a + (b - a) * t;
-const easeIO = t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 export const LOOKK = ['fogD', 'siteR', 'siteW', 'minS', 'sizeK', 'near', 'moteA', 'skyA', 'moteW', 'maxPx'];
 
 // ---------------------------------------------------------------- the sequence as a pure function of t
-const PW = [[0.8, 8.4], [0.9, 4.6], [5.0, 8.6], [1.6, 8.7]];   // simulation seconds in which each pairing moves its material (0 ridge -> west valley, 1 and 2 dozer, 3 right side)
-export const ZOOM = { x: -14, z: -8, k: 0.8 };                    // Simulate eases in toward the haul corridor (dist x k) and back out
+const sst5 = x => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * x * (x * (x * 6 - 15) + 10));   // smootherstep: C2, no speed jump at either end
 export function planState(t, o) {
   t = t < 0 ? 0 : t > TOTAL ? TOTAL : t;
   const tt = t > RUN ? RUN : t;   // the hold shows the end frame
@@ -31,19 +29,19 @@ export function planState(t, o) {
   const step = tt < STEP_T[1] ? 0 : tt < STEP_T[2] ? 1 : tt < STEP_T[3] ? 2 : 3;
   o.step = step; o.stepT = clamp01((tt - STEP_T[step]) / (STEP_END[step] - STEP_T[step]));
   o.reveal = clamp01(tt / 1.7); o.bound = clamp01(tt / 0.9);                 // contours and boundary draw on, well inside step 0
-  o.sheet = 1 - sstep(2.5, 3.5, tt);                                          // sheet border, title and elevation labels: the flat drawing only
-  o.cam = easeIO(clamp01((tt - 2.5) / 5));                                    // camera: straight down -> the 3D plan shot
-  o.lift = easeIO(clamp01((tt - 2.5) / 4.5));                                 // ground rises out of the drawing
+  o.sheet = 1 - sstep(2.6, 4.0, tt);                                          // sheet border, title and elevation labels: gone during the tilt
+  o.cam = sst5((tt - 2.5) / 2.7);                                             // 1) the flat sheet tilts back (pitch only), 2.5 to 5.2, still at 2.5
+  o.lift = sst5((tt - 4.4) / 3.0);                                            // 2) the relief rises out of it, 4.4 to 7.4 (the camera has all but settled)
   o.gain = o.lift * PLAN.K;
-  o.orbit = 0.3 * sstep(4, RUN, tt);                                          // slow orbit once it is 3D
-  o.zoom = sstep(12.5, 14.5, tt) * (1 - sstep(20.0, 21.5, tt));              // in on the haul corridor for the first 2 s of Simulate, back out for the last 1.5 s
+  o.orbit = 0.26 * sst5((tt - 7.5) / 7.0) * (1 - sst5((tt - 14.5) / 7.0));    // a slow swing out and back from step 2 on: the end frame is square on
+  o.zoom = 0;
   o.target = sstep(7.5, 8.7, tt);                                             // the target plane fades in
   const tau = tt > STEP_T[3] ? tt - STEP_T[3] : 0;
   o.tau = tau;
   let sum = 0;
   for (let k = 0; k < 4; k++) {
-    const p = sstep(PW[k][0], PW[k][1], tau); o.pp[k] = p; sum += p;
-    o.pf[k] = sstep(PW[k][0], PW[k][0] + 0.7, tau) * (1 - sstep(PW[k][1] - 0.8, PW[k][1] + 0.1, tau));   // material streaming along pairing k
+    const p = pairProg(k, tau); o.pp[k] = p; sum += p;                         // each event of a pairing's machines (a tip, a push) moves its share
+    o.pf[k] = sstep(0.3, 1.0, tau) * (1 - sstep(8.0, 8.8, tau));              // material streaming along pairing k
   }
   o.prog = sum / 4;                                                           // mean share of the cut and fill moved
   o.tint = sstep(8.2, 10.4, tt) * (1 - sstep(8.0, 9.0, tau));                // red / blue colour: in at step 2, gone as grade is reached
@@ -55,14 +53,11 @@ export function planState(t, o) {
   return o;
 }
 export const makePlanState = () => planState(0, { t: 0, step: 0, stepT: 0, reveal: 0, bound: 0, sheet: 0, cam: 0, lift: 0, gain: 0, orbit: 0, zoom: 0, target: 0, tau: 0, pp: new Float64Array(4), pf: new Float64Array(4), prog: 0, tint: 0, labels: 0, flow: 0, mach: 0, fade: 0, hole: 0 });
-// camera pose for state st between the drawing shot A and the 3D shot B (poses as in solutions.js, with the LOOK fields); no allocation
+// camera pose for state st: the aim point and yaw are fixed (the site's centre never moves on screen), the pitch tilts from straight down (A) to the 3D shot (B) in
+// step 1 and the lens eases with it; the swing out and back is added to the yaw. The distance is not here: solutions.js fits it to the band every frame (planFit).
 export function planCam(st, A, B, o) {
   const k = st.cam;
-  o.tx = lerp(A.tx, B.tx, k); o.ty = lerp(A.ty, B.ty, k); o.tz = lerp(A.tz, B.tz, k);
-  o.yaw = A.yaw + wrap(B.yaw + st.orbit - A.yaw) * k; o.pitch = lerp(A.pitch, B.pitch, k);
-  o.dist = Math.exp(lerp(Math.log(A.dist), Math.log(B.dist), k)); o.fov = lerp(A.fov, B.fov, k); o.sy = lerp(A.sy, B.sy, k);
-  const z = st.zoom; o.tx += (ZOOM.x - o.tx) * z; o.tz += (ZOOM.z - o.tz) * z; o.dist *= 1 - (1 - ZOOM.k) * z;   // Simulate: in toward the haul corridor
-  o.pitch -= (B.zp || 0) * z;   // overlay layouts: it also comes lower as it pushes in, so the push-in does not lift the far edge
+  o.tx = B.tx; o.ty = B.ty; o.tz = B.tz; o.yaw = A.yaw + st.orbit; o.pitch = lerp(A.pitch, B.pitch, k); o.fov = lerp(A.fov, B.fov, k); o.dist = B.dist; o.sy = B.sy;
   for (let i = 0; i < LOOKK.length; i++) { const n = LOOKK[i]; o[n] = B[n]; }
   return o;
 }
@@ -187,7 +182,7 @@ function polyline(set, i, pts, closed, sub, t0 = 0, t1 = 0, k = 1) {
 }
 const rng = seed => { let s = seed >>> 0 || 1; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); };
 
-export async function createPlan({ THREE, scene, U, RES, PRU, TU, field, pal, low, phone, P, exc, loader, roller, trucks, haul, dig }) {
+export async function createPlan({ THREE, scene, U, RES, PRU, TU, field, pal, low, phone, P, exc, loader, roller, trucks, haul, dig, spawn }) {
   // ------------------------------------------------------------------ uniforms the dot, line and stream shaders read
   // (U.uPlanA gain/progress/tint/fade and U.uPlanB yref/lift live in solutions.js's U: the dot material is built before the plan)
   const st = makePlanState(), clk = { t: 0, playing: true, step: -1, evT: 0 };
@@ -322,35 +317,69 @@ export async function createPlan({ THREE, scene, U, RES, PRU, TU, field, pal, lo
       for (let k = 0; k < NU * NW; k++) { pos[k * 3 + 1] = HB.floor - HAUL.hinge[1] + 0.02 + h.cur[k]; if (h.cur[k] > top) top = h.cur[k]; }
       h.g.attributes.position.needsUpdate = true; h.grp.visible = top > 0.02;
     }
+    for (const h of ownHeaps) h.grp.visible = false;
     heapsOwned = false;
   }
-  const mach = [exc, loader, roller, trucks[0], trucks[1]], opLast = new Float32Array(5).fill(-1);
+  // ------------------------------------------------------------------ the crew: the live machines plus (desktop) a second excavator, two more trucks and a second dozer, the same models
+  // (shared geometry, their own materials of the same programs). The plan seats them all on the displayed surface. Setting-opacity order (setOp): 0 excavator A, 1 dozer 1, 2 roller,
+  // 3 and 4 trucks 0 and 1, 5 excavator B, 6 dozer 2, 7 and 8 trucks 2 and 3. Phones keep the live five.
+  // These are drawn at their true size: this is a diagram of the plan, but with the whole site in frame a truck is already 180 px long on a desktop stage.
+  const ownHeaps = [];
+  function makeHeap(m) {   // a load for a truck the haul sim does not own (as sol-haul.js makeHeap: a mound over the body floor, same material kind and the truck's line material)
+    const pos = new Float32Array(NU * NW * 3), idx = [], edg = [];
+    for (let b = 0; b < NW; b++) for (let a = 0; a < NU; a++) { const k = (b * NU + a) * 3; pos[k] = HB.x0 + 0.08 + (HB.x1 - HB.x0 - 0.16) * a / (NU - 1) - HAUL.hinge[0]; pos[k + 1] = HB.floor - HAUL.hinge[1]; pos[k + 2] = (b / (NW - 1) - 0.5) * 2 * (HB.z - 0.06); }
+    for (let b = 0; b + 1 < NW; b++) for (let a = 0; a + 1 < NU; a++) { const k = b * NU + a; idx.push(k, k + NU, k + 1, k + 1, k + NU, k + NU + 1); if (b > 0) edg.push(k, k + 1); if (a > 0) edg.push(k, k + NU); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage)); g.setIndex(idx); g.computeBoundingSphere(); g.boundingSphere.radius += 2;
+    const e = new THREE.BufferGeometry(); e.setAttribute('position', g.attributes.position); e.setIndex(edg); e.boundingSphere = g.boundingSphere.clone();
+    const mat = new THREE.MeshBasicMaterial({ color: 0x9a7452, transparent: true, opacity: 1 });
+    const grp = new THREE.Group(); grp.visible = false;
+    grp.add(Object.assign(new THREE.Mesh(g, mat), { renderOrder: 3 }), Object.assign(new THREE.LineSegments(e, m.line), { renderOrder: 3 }));
+    m.bed.add(grp); const h = { grp, g, e, mat }; ownHeaps.push(h); return h;
+  }
+  const mkLoad = m => {   // the bucket's load for an excavator the dig game does not drive: a few dirt points in the bucket (as sol-game.js), shown by showLoadB
+    const lp = new Float32Array(90 * 3); for (let k = 0; k < 90; k++) { lp[k * 3] = 0.45 + ((k * 37) % 100) / 125; lp[k * 3 + 1] = -0.7 + ((k * 53) % 100) / 143; lp[k * 3 + 2] = (((k * 29) % 100) / 100 - 0.5); }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(lp, 3));
+    const mat = new THREE.PointsMaterial({ size: 0.13, color: 0xe7c9a0, transparent: true, opacity: 0, depthWrite: false }), pts = new THREE.Points(geo, mat); pts.renderOrder = 3; m.bucket.add(pts);
+    return { geo, mat, pts };
+  };
+  const exB = spawn && spawn.exc(), dzB = spawn && spawn.doz(), trB = spawn ? [spawn.truck(), spawn.truck()] : [];
+  const loadB = exB ? mkLoad(exB) : null;
+  for (const m of [exB, dzB, ...trB]) if (m) m.setOpacity(0);
+  const heapB = trB.map(m => makeHeap(m));
+  const extras = { exc: exB ? [exB] : [], doz: dzB ? [dzB] : [], trucks: trB };
+  const mach = [exc, loader, roller, trucks[0], trucks[1], exB, dzB, trB[0], trB[1]], opLast = new Float32Array(9).fill(-1);
   // setOpacity walks the machine's materials: only call it when the value moved (one cache for the live fades in solutions.js too)
   function setOp(i, a) { if (a !== opLast[i]) { opLast[i] = a; mach[i].setOpacity(a); } }
+  // excavator: body at its front, the arm to the pose. The swing is relative to the body, which faces the middle of the swing (so it never wraps), the tip height is over the displayed ground under it.
+  function seatExc(m, F, X) {
+    seatXZ(m, F.E[0], F.E[1], F.yaw, 1.8, 1.8, 0.7);
+    const rootY = m.root.position.y, tx = F.E[0] + Math.cos(X.a) * X.r, tz = F.E[1] - Math.sin(X.a) * X.r, ty = dispAt(tx, tz) + X.up;
+    solveArm(X.r / MS, (ty - rootY) / MS, X.ph, ARM);
+    m.setArm(ARM.a1, ARM.a2, ARM.a3, X.a - F.yaw); if (m.setTracks) m.setTracks(0, 0);
+  }
+  function seatTruck(m, T, heap) {   // (as sol-haul.js seat(): tractor at the front axle, trailer at the pin, positions in model m)
+    const hx = T.fx - Math.cos(T.yf) * TRK.LF, hz = T.fz + Math.sin(T.yf) * TRK.LF;
+    const bxw = hx - Math.cos(T.yr) * TRK.LR, bzw = hz + Math.sin(T.yr) * TRK.LR, W = HAUL.tz * MS;
+    const gF = dispAt(T.fx, T.fz), gH = dispAt(hx, hz), gB = dispAt(bxw, bzw);
+    const lf = dispAt(T.fx - Math.sin(T.yf) * W, T.fz - Math.cos(T.yf) * W), rf = dispAt(T.fx + Math.sin(T.yf) * W, T.fz + Math.cos(T.yf) * W);
+    const lb = dispAt(bxw - Math.sin(T.yr) * W, bzw - Math.cos(T.yr) * W), rb = dispAt(bxw + Math.sin(T.yr) * W, bzw + Math.cos(T.yr) * W);
+    m.tractor.position.set(T.fx / MS, gF / MS, T.fz / MS); m.tractor.rotation.order = 'YXZ'; m.tractor.rotation.set(-Math.atan((rf - lf) / (2 * W)) * 0.8, T.yf, Math.atan((gF - gH) / TRK.LF) * 0.9);
+    m.trailer.position.set(hx / MS, gH / MS, hz / MS); m.trailer.rotation.order = 'YXZ'; m.trailer.rotation.set(-Math.atan((rb - lb) / (2 * W)) * 0.8, T.yr, Math.atan((gH - gB) / TRK.LR) * 0.9);
+    m.setRoll(T.s / MS, T.s / MS); m.setBed(T.bed);
+    if (heap) { heapWrite(heap, T.load, T.drain); heapsOwned = true; }
+    if (m.root.updateMatrixWorld) m.root.updateMatrixWorld(true);
+  }
   function seatMachines() {
     planMachines(st.tau, M); dstate.gain = st.gain;
-    // excavator: body at its home, arm to the pose
-    const X = M.exc, ex = EXC.x, ez = EXC.z, ya = EXC.yaw;
-    seatXZ(exc, ex, ez, ya, 1.8, 1.8, 0.7);
-    const rootY = exc.root.position.y, tx = ex + Math.cos(X.a) * X.r, tz = ez - Math.sin(X.a) * X.r, ty = dispAt(tx, tz) + X.up;
-    solveArm(X.r / MS, (ty - rootY) / MS, X.ph, ARM);
-    exc.setArm(ARM.a1, ARM.a2, ARM.a3, wrap(X.a - ya)); if (exc.setTracks) exc.setTracks(0, 0);
-    dig.showLoad(X.load);
-    // trucks (as sol-haul.js seat(): tractor at the front axle, trailer at the pin, positions in model m)
-    for (let i = 0; i < 2; i++) {
-      const T = M.tr[i], m = trucks[i], hx = T.fx - Math.cos(T.yf) * TRK.LF, hz = T.fz + Math.sin(T.yf) * TRK.LF;
-      const bxw = hx - Math.cos(T.yr) * TRK.LR, bzw = hz + Math.sin(T.yr) * TRK.LR, W = HAUL.tz * MS;
-      const gF = dispAt(T.fx, T.fz), gH = dispAt(hx, hz), gB = dispAt(bxw, bzw);
-      const lf = dispAt(T.fx - Math.sin(T.yf) * W, T.fz - Math.cos(T.yf) * W), rf = dispAt(T.fx + Math.sin(T.yf) * W, T.fz + Math.cos(T.yf) * W);
-      const lb = dispAt(bxw - Math.sin(T.yr) * W, bzw - Math.cos(T.yr) * W), rb = dispAt(bxw + Math.sin(T.yr) * W, bzw + Math.cos(T.yr) * W);
-      m.tractor.position.set(T.fx / MS, gF / MS, T.fz / MS); m.tractor.rotation.order = 'YXZ'; m.tractor.rotation.set(-Math.atan((rf - lf) / (2 * W)) * 0.8, T.yf, Math.atan((gF - gH) / TRK.LF) * 0.9);
-      m.trailer.position.set(hx / MS, gH / MS, hz / MS); m.trailer.rotation.order = 'YXZ'; m.trailer.rotation.set(-Math.atan((rb - lb) / (2 * W)) * 0.8, T.yr, Math.atan((gH - gB) / TRK.LR) * 0.9);
-      m.setRoll(T.s / MS, T.s / MS); m.setBed(T.bed);
-      const h = haul.trucks[i].heap; if (h) { heapWrite(h, T.load, T.drain); heapsOwned = true; }
-      if (m.root.updateMatrixWorld) m.root.updateMatrixWorld(true);
-    }
-    const D = M.doz; seatXZ(loader, D.x, D.z, D.yaw, 2.4, 1.6); loader.setDrive(D.drive / MS); if (loader.setBlade) loader.setBlade(D.lift, D.tilt);
+    seatExc(exc, FRONTS[0], M.exc[0]); dig.showLoad(M.exc[0].load);
+    seatTruck(trucks[0], M.tr[0], haul.trucks[0].heap); seatTruck(trucks[1], M.tr[1], haul.trucks[1].heap);
+    const D = M.doz[0]; seatXZ(loader, D.x, D.z, D.yaw, 2.4, 1.6); loader.setDrive(D.drive / MS); if (loader.setBlade) loader.setBlade(D.lift, D.tilt);
     const R = M.rol; seatXZ(roller, R.x, R.z, R.yaw, 1.8, 1.0); roller.setDrive(R.drive / MS); if (roller.setSteer) roller.setSteer(R.art);
+    if (exB) {
+      seatExc(exB, FRONTS[1], M.exc[1]); loadB.mat.opacity = clamp01(M.exc[1].load * 1.6); loadB.pts.scale.setScalar(0.6 + 0.4 * M.exc[1].load);
+      seatTruck(trB[0], M.tr[2], heapB[0]); seatTruck(trB[1], M.tr[3], heapB[1]);
+      const D2 = M.doz[1]; seatXZ(dzB, D2.x, D2.z, D2.yaw, 2.4, 1.6); dzB.setDrive(D2.drive / MS); if (dzB.setBlade) dzB.setBlade(D2.lift, D2.tilt);
+    }
   }
 
   // ------------------------------------------------------------------ events
@@ -377,7 +406,7 @@ export async function createPlan({ THREE, scene, U, RES, PRU, TU, field, pal, lo
   // ------------------------------------------------------------------ per frame
   const set = (s, op, rev = 1.08) => { s.mesh.visible = op > 0.004; s.mat.uniforms.uOpacity.value = op; s.mat.uniforms.uReveal.value = rev; };   // (made once: no closure per frame)
   const api = {
-    st, clk, vol, M, lineSets, stream, wash, setOp,
+    st, clk, vol, M, lineSets, stream, wash, setOp, extras, mach,
     get prepped() { return prepped; },
     // entering the tab: restart the loop
     enter() { clk.t = 0; clk.playing = true; clk.step = -1; planState(0, st); },
@@ -390,17 +419,19 @@ export async function createPlan({ THREE, scene, U, RES, PRU, TU, field, pal, lo
       planState(clk.t, st); clk.evT += dt; emit(false);
       return st;
     },
+    // (QA) the machines at plan time t, seated on the ground of that time, with no drawing: for the arm and truck traces
+    seatAt(t) { planState(t, st); dstate.pp = st.pp; seatMachines(); },
     seek(t) { clk.t = Math.min(TOTAL, Math.max(0, t)); planState(clk.t, st); return st; },
     // uniforms, line and stream opacities, machine poses: wP is the plan's weight in the camera flight (0 other tabs, 1 Planning)
     apply(wP, machA) {
       const v = clamp01((wP - 0.55) / 0.45), f = st.fade;
       dstate.gain = st.gain;
       U.uPlanA.value.set(st.gain, st.prog, st.tint, f); U.uPlanB.value.set(PLAN.yref, st.lift, level, 0); U.uPlanC.value.set(st.pp[0], st.pp[1], st.pp[2], st.pp[3]);
-      set(contours, (0.42 + 0.3 * st.sheet) * v * f * (1 - 0.35 * st.tint), st.reveal * 1.08); set(bound, 0.95 * v * f, st.bound * 1.08);
+      set(contours, 0.62 * v * f * (1 - 0.35 * st.tint), st.reveal * 1.08);   // (the same weight, colour and brightness from the drawing to the terrain) set(bound, 0.95 * v * f, st.bound * 1.08);
       set(target, 0.8 * v * f * st.target); set(holeL, 0.95 * v * f * st.hole);
       stream.visible = st.flow * v * f > 0.004; sMat.uniforms.uTau.value = st.tau; sMat.uniforms.uFlow.value = st.flow * v; sMat.uniforms.uPairF.value.set(st.pf[0], st.pf[1], st.pf[2], st.pf[3]);
       wMat.uniforms.uWash.value = 0.5 * v; wash.visible = v * f * st.tint > 0.004;
-      if (machA > 0.01) { const a = machA * st.mach * f; if (a > 0.004) seatMachines(); for (let i = 0; i < 5; i++) setOp(i, a); } else if (heapsOwned) heapRestore();
+      if (machA > 0.01) { const a = machA * st.mach * f; if (a > 0.004) seatMachines(); for (let i = 0; i < 9; i++) if (mach[i]) setOp(i, a); } else { for (let i = 5; i < 9; i++) if (mach[i]) setOp(i, 0); if (heapsOwned) heapRestore(); }
       return v;
     },
     dispAt, planCur: (x, z) => planCur(field, x, z, dstate), labels, get level() { return level; },
@@ -408,6 +439,9 @@ export async function createPlan({ THREE, scene, U, RES, PRU, TU, field, pal, lo
       if (hasWin) window.removeEventListener('tf:solutions-plan-set', onSet);
       for (const s of lineSets) { s.geo.dispose(); s.mat.dispose(); }
       sGeo.dispose(); sMat.dispose(); wGeo.dispose(); wMat.dispose();
+      for (const h of ownHeaps) { h.g.dispose(); h.e.dispose(); h.mat.dispose(); h.grp.removeFromParent(); }
+      if (loadB) { loadB.geo.dispose(); loadB.mat.dispose(); loadB.pts.removeFromParent(); }
+      for (const m of [exB, dzB, ...trB]) if (m) { m.root.removeFromParent(); if (m.dispose) m.dispose(); }
     },
   };
   api.dstate = dstate; api.cSegs = cSegs; api.contourStep = low ? 1.2 : 0.8;
