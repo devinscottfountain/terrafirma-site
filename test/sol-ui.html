@@ -17,10 +17,25 @@
 }
 html,body{margin:0;background:var(--_color---black);color:var(--_color---text);font:16px/1.4 system-ui,sans-serif}
 .post{height:120vh}
-/* the real layout: a 100svh stage, heading over the top, ui slot in the middle, three tab cards at the bottom */
+/* Webflow base: border-box, tag margins 0 */
+*,*::before,*::after{box-sizing:border-box}p,ol{margin:0}
+/* utility shim: exactly the Fountwind classes used by webflow/solutions-ui.html, from tokens */
+.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}
+.items-center{align-items:center}.justify-between{justify-content:space-between}.justify-center{justify-content:center}.self-start{align-self:flex-start}.self-stretch{align-self:stretch}
+.gap-8{gap:var(--_spacing---8)}.gap-12{gap:var(--_spacing---12)}.gap-16{gap:var(--_spacing---16)}.gap-x-8{column-gap:var(--_spacing---8)}.gap-x-16{column-gap:var(--_spacing---16)}.gap-x-24{column-gap:var(--_spacing---24)}.gap-y-4{row-gap:var(--_spacing---4)}.gap-y-8{row-gap:var(--_spacing---8)}
+.relative{position:relative}.absolute{position:absolute}.inset-0{inset:0}.z-10{z-index:10}
+.width-full{width:100%}.h-16{height:var(--_spacing---16)}.min-h-32{min-height:var(--_spacing---32)}.min-w-0{min-width:0}.max-w-full{max-width:100%}.size-12{width:var(--_spacing---12);height:var(--_spacing---12)}
+.p-0{padding:0}.p-16{padding:var(--_spacing---16)}.px-4{padding-inline:var(--_spacing---4)}.px-12{padding-inline:var(--_spacing---12)}.py-4{padding-block:var(--_spacing---4)}.m-0{margin:0}
+.border{border:1px solid currentColor}.border-t{border-top:1px solid currentColor}.border-white-10{border-color:color-mix(in srgb,var(--_color---white) 10%,transparent)}
+.font-mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace}.text-12{font-size:var(--_spacing---12);line-height:1.5}.font-medium{font-weight:500}.leading-none{line-height:1}.leading-tight{line-height:1.25}
+.tracking-widest{letter-spacing:.1em}.uppercase{text-transform:uppercase}.text-center{text-align:center}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.whitespace-nowrap{white-space:nowrap}
+.text-muted{color:color-mix(in srgb,var(--_color---text) 64%,transparent)}.text-text{color:var(--_color---text)}
+.overflow-hidden{overflow:hidden}.pointer-events-none{pointer-events:none}.pointer-events-auto{pointer-events:auto}.cursor-pointer{cursor:pointer}
+/* the real layout: a 100svh stage, the container is a flex column (gap-40): heading, spacer, ui wrapper, tab cards */
 .sol{position:relative;overflow:hidden;height:100svh;background:var(--_color---surface)}
 .stage{position:absolute;inset:0;background:radial-gradient(ellipse at 65% 50%,#1b1814,var(--_color---surface) 70%)}
-.container{position:absolute;inset:0;display:flex;flex-direction:column;gap:var(--_spacing---16);box-sizing:border-box;padding:48px 40px 32px;pointer-events:none}
+.container{position:absolute;inset:0;display:flex;flex-direction:column;gap:var(--_spacing---40);box-sizing:border-box;padding:48px 40px 32px;pointer-events:none}
+.spacer{flex:1 1 0;min-height:0}
 .container h2{max-width:760px;margin:0;font-size:40px;font-weight:500;line-height:1.15}
 .tabs{display:flex;gap:var(--_spacing---16);pointer-events:auto}
 .tabs button{flex:1;text-align:left;padding:var(--_spacing---24);color:#b9b9b9;font:inherit;cursor:pointer;border:1px solid color-mix(in srgb,#fff 12%,transparent);border-radius:0;
@@ -32,7 +47,7 @@ html,body{margin:0;background:var(--_color---black);color:var(--_color---text);f
   .stage{position:relative;inset:auto;order:1;height:560px;margin:0 -16px}
   .container{display:contents}
   .container h2{order:0;font-size:28px;margin-bottom:8px}
-  .sol [data-sol-gantt],.sol [data-sol-plan]{order:2}
+  .sol [data-sol-ui]{order:2}
   .tabs{order:3;flex-direction:column;gap:8px}
   .tabs button{padding:16px}
 }
@@ -56,6 +71,7 @@ html,body{margin:0;background:var(--_color---black);color:var(--_color---text);f
   </div>
   <div class="container">
     <h2>Advancing construction with human-in-the-loop autonomy through Planning, Orchestration, and Operation</h2>
+    <div class="spacer" data-solutions-spacer></div>
     <div data-ui-slot></div>
     <div class="tabs" data-tabs="solutions">
       <button type="button" data-tab="planning" aria-selected="false">PLANNING<br>Mission Planner</button>

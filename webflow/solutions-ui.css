@@ -1,355 +1,89 @@
-/* Solutions UI: Planning controls and Orchestration Gantt.
-   Sizes: Fountwind spacing tokens only (4px / 8px grid). Colours: Fountwind colour tokens only, with color-mix() for alpha.
-   Breakpoints: Webflow's (991, 767, 479). */
-
+/* Solutions UI (Planning controls, Mission Control schedule). CSS keyed on data-sol-* hooks only; layout and type come from Fountwind utilities.
+   Tokens only. !important is used only where a hooked element also carries a utility that sets the same property. */
 :root {
-  /* TODO: these need to become Webflow variables. The only colours not in the token set. */
-  --sol-ui-task-dig: #f2a03a;
-  --sol-ui-task-truck1: #4fc3e8;
-  --sol-ui-task-truck2: #8bd17c;
-  --sol-ui-task-dozer: #e0709a;
-  --sol-ui-task-roller: #a58cf0;
-  --sol-ui-cut: #e5484d;
-  --sol-ui-fill: #4a8df0;
-  /* local helpers built from tokens */
+  /* TODO Part C: replace with the Webflow variable names */
+  --sol-ui-task-dig: #f2a03a; --sol-ui-task-truck1: #4fc3e8; --sol-ui-task-truck2: #8bd17c; --sol-ui-task-dozer: #e0709a; --sol-ui-task-roller: #a58cf0;
+  --sol-ui-cut: #e5332a; --sol-ui-fill: #2f7bff;
   --sol-ui-line: color-mix(in srgb, var(--_color---white) 12%, transparent);
-  --sol-ui-muted: color-mix(in srgb, var(--_color---text) 64%, transparent);
-  --sol-ui-glass: color-mix(in srgb, var(--_color---black) 45%, transparent);
-  --sol-ui-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 }
+[data-sol-ui]:not(:has(> :not([hidden]))) { display: none; }
+[data-sol-ui] [hidden], [data-sol-fly] [hidden], [data-sol-fly][hidden] { display: none !important; }
 
-/* Wrapper: fills the flex slot between heading and cards; only its children take pointer events */
-.sol-ui {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  gap: var(--_spacing---16);
-  min-height: 0;
-  pointer-events: none;
+/* glass panels, same recipe as the tab cards */
+[data-sol-gantt], [data-sol-plan] {
+  background: color-mix(in srgb, var(--_color---black) 45%, transparent);
+  -webkit-backdrop-filter: blur(var(--_spacing---16)) saturate(1.2); backdrop-filter: blur(var(--_spacing---16)) saturate(1.2);
+  transition: opacity .2s linear;
 }
-.sol-ui > * { pointer-events: auto; }
-.sol-ui [hidden],
-[data-sol-fly][hidden],
-[data-sol-fly] [hidden] { display: none !important; }
+[data-sol-gantt][data-shown="false"], [data-sol-plan][data-shown="false"] { opacity: 0; }
 
-/* Glass panels, like the tab cards */
-.sol-gantt,
-.sol-plan {
-  box-sizing: border-box;
-  padding: var(--_spacing---16);
-  color: var(--_color---text);
-  background: var(--sol-ui-glass);
-  -webkit-backdrop-filter: blur(var(--_spacing---16)) saturate(1.2);
-  backdrop-filter: blur(var(--_spacing---16)) saturate(1.2);
-  border: 1px solid var(--sol-ui-line);
-  border-radius: 0;
-  box-shadow: none;
-  transition: opacity 0.2s linear;
-}
-.sol-gantt[data-shown="false"],
-.sol-plan[data-shown="false"] { opacity: 0; }
-
-/* Small uppercase labels */
-.sol-gantt__label,
-.sol-gantt__tick,
-.sol-gantt__chip,
-.sol-gantt__count,
-.sol-btn,
-.sol-plan__readout,
-.sol-plan__key {
-  font-family: var(--sol-ui-mono);
-  font-size: var(--_spacing---12);
-  line-height: var(--_spacing---16);
-  letter-spacing: var(--_spacing---1);
-  text-transform: uppercase;
-}
-.sol-gantt__label { color: var(--sol-ui-muted); }
-
-/* Buttons */
-.sol-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--_spacing---8);
-  box-sizing: border-box;
-  min-height: var(--_spacing---32);
-  margin: 0;
-  padding: var(--_spacing---4) var(--_spacing---12);
-  color: var(--sol-ui-muted);
-  background: transparent;
-  border: 1px solid var(--sol-ui-line);
-  border-radius: 0;
-  box-shadow: none;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: color 0.15s linear, background-color 0.15s linear, border-color 0.15s linear;
-}
-.sol-btn:hover {
-  color: var(--_color---text);
-  background: color-mix(in srgb, var(--_color---white) 8%, transparent);
-}
-.sol-btn[aria-current="step"] {
-  color: var(--_color---text);
-  background: color-mix(in srgb, var(--_color---white) 12%, transparent);
-  border-color: var(--_color---brand--300);
-}
-.sol-btn[aria-current="step"] .sol-plan__n { color: var(--_color---brand--300); }
-.sol-icon { width: var(--_spacing---12); height: var(--_spacing---12); flex: none; }
-.sol-btn > span { display: inline-flex; align-items: center; gap: var(--_spacing---8); }
-.sol-btn:focus-visible,
-.sol-plan__seek:focus-visible,
-.sol-gantt__row:focus-visible {
-  outline: 2px solid var(--_color---ring);
-  outline-offset: 2px;
-}
-
-/* Gantt */
-.sol-gantt {
-  --sol-name-w: calc(var(--_spacing---8) * 16);
-  --sol-row-h: var(--_spacing---40);
-  display: flex;
-  flex-direction: column;
-  gap: var(--_spacing---8);
-  align-self: flex-start;
-  width: calc(var(--_spacing---1) * 400);
-  max-width: 100%;
-}
-.sol-gantt__head,
-.sol-gantt__row {
-  display: grid;
-  grid-template-columns: var(--sol-name-w) minmax(0, 1fr);
-  column-gap: var(--_spacing---8);
-  align-items: center;
-}
-.sol-gantt__shifts {
-  display: grid;
-  grid-template-columns: repeat(var(--sol-shifts, 9), minmax(0, 1fr));
-}
-.sol-gantt__tick { text-align: center; color: var(--sol-ui-muted); }
-.sol-gantt__body { position: relative; border-top: 1px solid var(--sol-ui-line); }
-.sol-gantt__rows { margin: 0; padding: 0; list-style: none; }
-.sol-gantt__row {
-  box-sizing: border-box;
-  height: var(--sol-row-h);
-  /* divider drawn as a background so the row pitch stays on the grid */
-  background-image: linear-gradient(to top, var(--sol-ui-line) 1px, transparent 1px);
-  transition: opacity 0.15s linear, background-color 0.15s linear;
-}
-.sol-gantt__row:hover { background-color: color-mix(in srgb, var(--_color---white) 6%, transparent); }
-.sol-gantt__row[data-active] { background-color: color-mix(in srgb, var(--_color---brand--300) 14%, transparent); }
-.sol-gantt__row[data-dim] { opacity: 0.4; }
-.sol-gantt__row:focus-visible { outline-offset: -2px; }
-.sol-gantt__who {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  min-width: 0;
-}
-.sol-gantt__name {
-  overflow: hidden;
-  font-size: var(--_spacing---12);
-  line-height: var(--_spacing---16);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sol-gantt__chip {
-  display: inline-flex;
-  align-items: center;
-  align-self: flex-start;
-  box-sizing: border-box;
-  max-width: 100%;
-  height: var(--_spacing---16);
-  padding: 0 var(--_spacing---4);
-  overflow: hidden;
-  color: var(--sol-ui-muted);
-  border: 1px solid var(--sol-ui-line);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sol-gantt__row[data-assigned] .sol-gantt__chip,
-[data-sol-fly] .sol-gantt__chip {
-  color: var(--sol-c, var(--_color---text));
-  border-color: var(--sol-c, var(--_color---text));
-}
-.sol-gantt__track {
-  position: relative;
-  align-self: stretch;
-  /* shift gridlines: one per shift, count from --sol-shifts */
+/* gantt: bottom left of the stage on desktop, normal flow under 992 */
+[data-sol-gantt] { --sol-name-w: calc(var(--_spacing---8) * 16); --sol-row-h: var(--_spacing---40); position: absolute; left: 0; bottom: 0; width: calc(var(--_spacing---1) * 400); max-width: 100%; }
+[data-sol-gantt-head], [data-sol-task] { grid-template-columns: var(--sol-name-w) minmax(0, 1fr); }
+[data-sol-gantt-shifts] { grid-template-columns: repeat(var(--sol-shifts, 9), minmax(0, 1fr)); }
+[data-sol-gantt-rows] { list-style: none; }
+[data-sol-task] { height: var(--sol-row-h); background-image: linear-gradient(to top, var(--sol-ui-line) 1px, transparent 1px); transition: opacity .15s linear, background-color .15s linear; }
+[data-sol-task]:hover { background-color: color-mix(in srgb, var(--_color---white) 6%, transparent); }
+[data-sol-task][data-active] { background-color: color-mix(in srgb, var(--_color---brand--300) 14%, transparent); }
+[data-sol-task][data-dim] { opacity: .4; }
+[data-sol-gantt-track] {
   background-image: repeating-linear-gradient(to right, var(--sol-ui-line) 0, var(--sol-ui-line) 1px, transparent 1px, transparent calc(100% / var(--sol-shifts, 9)));
   border-right: 1px solid var(--sol-ui-line);
 }
-.sol-gantt__bar {
-  position: absolute;
-  top: calc(50% - var(--_spacing---8));
-  box-sizing: border-box;
-  height: var(--_spacing---16);
-  overflow: hidden;
-  background: color-mix(in srgb, currentColor 24%, transparent);
-  border: 1px solid color-mix(in srgb, currentColor 72%, transparent);
-  transform-origin: 0 50%;
+[data-sol-task-bar] {
+  top: calc(50% - var(--_spacing---8)); height: var(--_spacing---16); transform-origin: 0 50%;
+  background: color-mix(in srgb, currentColor 24%, transparent); border: 1px solid color-mix(in srgb, currentColor 72%, transparent);
 }
-.sol-gantt__fill {
-  position: absolute;
-  inset: 0;
-  background: currentColor;
-  transform: scaleX(0);
-  transform-origin: 0 50%;
-}
-.sol-gantt__sweep {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  right: 0;
-  left: calc(var(--sol-name-w) + var(--_spacing---8));
-  overflow: hidden;
-  pointer-events: none;
-}
-.sol-gantt__playhead {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  background: linear-gradient(to left, color-mix(in srgb, var(--_color---brand--300) 18%, transparent), transparent calc(var(--_spacing---1) * 64));
-}
-.sol-gantt__playhead::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 2px;
-  background: var(--_color---brand--300);
-}
-.sol-gantt__foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--_spacing---16);
-}
-.sol-gantt__count { color: var(--_color---text); }
+[data-sol-task-fill] { background: currentColor; transform: scaleX(0); transform-origin: 0 50%; }
+[data-sol-color="dig"] { color: var(--sol-ui-task-dig); } [data-sol-color="truck1"] { color: var(--sol-ui-task-truck1); }
+[data-sol-color="truck2"] { color: var(--sol-ui-task-truck2); } [data-sol-color="dozer"] { color: var(--sol-ui-task-dozer); }
+[data-sol-color="roller"] { color: var(--sol-ui-task-roller); }
+[data-sol-gantt-sweep] { top: 0; bottom: 0; right: 0; left: calc(var(--sol-name-w) + var(--_spacing---8)); }
+[data-sol-gantt-playhead] { opacity: 0; background: linear-gradient(to left, color-mix(in srgb, var(--_color---brand--300) 18%, transparent), transparent calc(var(--_spacing---1) * 64)); }
+[data-sol-gantt-playhead]::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 2px; background: var(--_color---brand--300); }
+[data-sol-task][data-assigned] [data-sol-task-chip], [data-sol-fly-chip] { color: var(--sol-c, var(--_color---text)) !important; border-color: var(--sol-c, var(--_color---text)) !important; }
 
-/* Flight layer (created by the script, appended to body): chip clones and the machine link lines */
-[data-sol-fly] {
-  position: fixed;
-  inset: 0;
-  z-index: 20;
-  pointer-events: none;
-}
-[data-sol-fly] svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-[data-sol-fly] line {
-  opacity: 0;
-  stroke-width: var(--_spacing---1);
-  stroke-dasharray: var(--_spacing---4) var(--_spacing---4);
-}
-[data-sol-fly] .sol-gantt__chip {
-  position: absolute;
-  top: 0;
-  left: 0;
-  background: color-mix(in srgb, var(--_color---black) 72%, transparent);
-  will-change: transform;
-}
+/* flight layer and link lines, created by the script; chip clones keep their utilities */
+[data-sol-fly] { position: fixed; inset: 0; z-index: 20; pointer-events: none; }
+[data-sol-fly] svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+[data-sol-fly] line { opacity: 0; stroke-width: 1px; stroke-dasharray: var(--_spacing---4) var(--_spacing---4); }
+[data-sol-fly-chip] { position: absolute; top: 0; left: 0; background: color-mix(in srgb, var(--_color---black) 72%, transparent); will-change: transform; }
 
-/* Planning */
-.sol-plan {
-  display: flex;
-  flex-direction: column;
-  gap: var(--_spacing---12);
-  width: 100%;
-  margin-top: auto;
-}
-.sol-plan__bar {
-  display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr);
-  gap: var(--_spacing---16);
-  align-items: center;
-}
-.sol-plan__steps { display: flex; gap: var(--_spacing---8); }
-.sol-plan__n { color: var(--sol-ui-muted); }
-.sol-plan__play { min-width: calc(var(--_spacing---8) * 12); }
-.sol-plan__info {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--_spacing---8) var(--_spacing---24);
-}
-.sol-plan__readout { margin: 0; color: var(--_color---text); }
-.sol-plan__legend { display: flex; flex-wrap: wrap; gap: var(--_spacing---4) var(--_spacing---16); }
-.sol-plan__key { display: inline-flex; align-items: center; gap: var(--_spacing---8); color: var(--sol-ui-muted); }
-.sol-plan__swatch { display: inline-block; width: var(--_spacing---12); height: var(--_spacing---12); flex: none; }
-.sol-plan__swatch--cut { background: var(--sol-ui-cut); }
-.sol-plan__swatch--fill { background: var(--sol-ui-fill); }
+/* buttons */
+[data-sol-btn] { background-color: transparent; border-radius: 0; -webkit-appearance: none; appearance: none; transition: color .15s linear, background-color .15s linear, border-color .15s linear; }
+[data-sol-btn]:hover { color: var(--_color---text) !important; background-color: color-mix(in srgb, var(--_color---white) 8%, transparent); }
+[data-sol-btn][aria-current="step"] { color: var(--_color---text) !important; border-color: var(--_color---brand--300) !important; background-color: color-mix(in srgb, var(--_color---white) 12%, transparent); }
+[data-sol-plan-play] { min-width: calc(var(--_spacing---8) * 12); }
+[data-sol-plan-play] [data-when] { display: inline-flex; align-items: center; gap: var(--_spacing---8); }
+[data-when="playing"]::before { content: ""; width: var(--_spacing---8); height: var(--_spacing---12); border: solid currentColor; border-width: 0 3px; }
+[data-when="paused"]::before { content: ""; border: solid transparent; border-width: 6px 0 6px 9px; border-left-color: currentColor; }
 
-/* Seek range: a 2px line, filled to the thumb (the script sets --sol-seek-p), square thumb */
-.sol-plan__seek {
-  -webkit-appearance: none;
-  appearance: none;
-  box-sizing: border-box;
-  width: 100%;
-  height: var(--_spacing---24);
-  margin: 0;
-  background: transparent;
-  cursor: pointer;
+/* planning */
+[data-sol-plan-bar] { grid-template-columns: auto auto minmax(0, 1fr); }
+[data-sol-plan-seek] {
+  -webkit-appearance: none; appearance: none; width: 100%; height: var(--_spacing---24); margin: 0; background: transparent; cursor: pointer;
+  --sol-bg: linear-gradient(to right, var(--_color---brand--300) var(--sol-seek-p, 0%), var(--sol-ui-line) var(--sol-seek-p, 0%)) center / 100% 2px no-repeat;
 }
-.sol-plan__seek::-webkit-slider-runnable-track {
-  height: var(--_spacing---24);
-  background: linear-gradient(to right, var(--_color---brand--300) var(--sol-seek-p, 0%), var(--sol-ui-line) var(--sol-seek-p, 0%)) center / 100% 2px no-repeat;
-}
-.sol-plan__seek::-moz-range-track {
-  height: var(--_spacing---24);
-  background: linear-gradient(to right, var(--_color---brand--300) var(--sol-seek-p, 0%), var(--sol-ui-line) var(--sol-seek-p, 0%)) center / 100% 2px no-repeat;
-}
-.sol-plan__seek::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: var(--_spacing---8);
-  height: var(--_spacing---16);
-  margin-top: var(--_spacing---4);
-  background: var(--_color---white);
-  border: 0;
-  border-radius: 0;
-}
-.sol-plan__seek::-moz-range-thumb {
-  width: var(--_spacing---8);
-  height: var(--_spacing---16);
-  background: var(--_color---white);
-  border: 0;
-  border-radius: 0;
-}
+[data-sol-plan-seek]::-webkit-slider-runnable-track { height: var(--_spacing---24); background: var(--sol-bg); }
+[data-sol-plan-seek]::-moz-range-track { height: var(--_spacing---24); background: var(--sol-bg); }
+[data-sol-plan-seek]::-webkit-slider-thumb { -webkit-appearance: none; width: var(--_spacing---8); height: var(--_spacing---16); margin-top: var(--_spacing---4); background: var(--_color---white); border: 0; border-radius: 0; }
+[data-sol-plan-seek]::-moz-range-thumb { width: var(--_spacing---8); height: var(--_spacing---16); background: var(--_color---white); border: 0; border-radius: 0; }
+[data-sol-swatch="cut"] { background: var(--sol-ui-cut); } [data-sol-swatch="fill"] { background: var(--sol-ui-fill); }
 
-/* Tablet and phone: the stage is its own box, both blocks sit in normal flow below it */
+[data-sol-btn]:focus-visible, [data-sol-plan-seek]:focus-visible, [data-sol-task]:focus-visible { outline: 2px solid var(--_color---ring); outline-offset: 2px; }
+[data-sol-task]:focus-visible { outline-offset: -2px; }
+
 @media (max-width: 991px) {
-  .sol-ui { display: contents; }
-  .sol-gantt,
-  .sol-plan { align-self: stretch; width: 100%; margin-top: 0; }
-  .sol-gantt {
-    --sol-row-h: var(--_spacing---32);
-    --sol-name-w: calc(var(--_spacing---8) * 16);
-  }
+  [data-sol-gantt] { --sol-row-h: var(--_spacing---32); position: static; width: 100%; }
 }
 @media (max-width: 767px) {
-  .sol-gantt { --sol-name-w: calc(var(--_spacing---8) * 12); }
-  .sol-plan__bar { grid-template-columns: auto minmax(0, 1fr); gap: var(--_spacing---12); }
-  .sol-plan__steps {
-    display: grid;
-    grid-column: 1 / -1;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--_spacing---8);
-  }
+  [data-sol-gantt] { --sol-name-w: calc(var(--_spacing---8) * 12); }
+  [data-sol-plan-bar] { grid-template-columns: auto minmax(0, 1fr); gap: var(--_spacing---12); }
+  [data-sol-plan-steps] { display: grid !important; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 479px) {
-  .sol-gantt,
-  .sol-plan { padding: var(--_spacing---12); }
-  .sol-gantt { --sol-name-w: calc(var(--_spacing---8) * 11); }
+  [data-sol-gantt] { --sol-name-w: calc(var(--_spacing---8) * 13); }
 }
-
 @media (prefers-reduced-motion: reduce) {
-  .sol-gantt,
-  .sol-plan,
-  .sol-gantt *,
-  .sol-plan * { transition: none !important; }
+  [data-sol-gantt], [data-sol-plan], [data-sol-gantt] *, [data-sol-plan] * { transition: none !important; }
 }

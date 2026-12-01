@@ -1,101 +1,151 @@
-<!-- Solutions UI: source of truth for the DOM built in the Webflow Designer.
-     Place the .sol-ui wrapper inside the Solutions section, in the flex slot between the heading and the tab cards.
-     Desktop: the Gantt sits top left of the stage, the Planning controls sit just above the cards.
-     Under 992px the wrapper is display: contents, so both blocks are normal flow children (put it between the stage box and the cards).
-     Behaviour keys ONLY on the data-* attributes. Classes are styling (solutions-ui.css). Contract: docs/solutions-tabs-v2.md. -->
-<div class="sol-ui" data-sol-ui>
-
-  <!-- Orchestration: the schedule. Hidden unless the Orchestration tab is active. -->
-  <div class="sol-gantt" data-sol-gantt role="group" aria-label="Schedule" hidden>
-    <div class="sol-gantt__head">
-      <span class="sol-gantt__label">Schedule</span>
-      <!-- one tick element per shift; the script reads the number from the attribute -->
-      <div class="sol-gantt__shifts" data-sol-gantt-shifts="9">
-        <span class="sol-gantt__tick">1</span><span class="sol-gantt__tick">2</span><span class="sol-gantt__tick">3</span>
-        <span class="sol-gantt__tick">4</span><span class="sol-gantt__tick">5</span><span class="sol-gantt__tick">6</span>
-        <span class="sol-gantt__tick">7</span><span class="sol-gantt__tick">8</span><span class="sol-gantt__tick">9</span>
+<!-- Solutions UI: source of truth for the DOM built in the Webflow Designer (Fountwind utilities + data-sol-* hooks).
+     Place the [data-sol-ui] wrapper inside the section container (a flex column, gap-40), AFTER the spacer and BEFORE the tab card row.
+     Behaviour and custom CSS key ONLY on the data-* attributes (solutions-ui.css, solutions-ui.js). Contract: docs/solutions-tabs-v2.md.
+     Notes: step and button labels are plain text; the readout line for step 3 is separate text elements so each word is editable;
+     the task colour is data-sol-color on the bar (mapped in the CSS). -->
+<div class="relative z-10 pointer-events-auto" data-sol-ui>
+  <div class="flex flex-col gap-8 p-16 border border-white-10" data-sol-gantt role="group" aria-label="Schedule" hidden>
+    <div class="grid items-center gap-8" data-sol-gantt-head>
+      <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase text-muted">Schedule</p>
+      <div class="grid" data-sol-gantt-shifts="9">
+        <p class="font-mono text-12 font-medium leading-none tracking-widest text-center uppercase text-muted">1</p>
+        <p class="font-mono text-12 font-medium leading-none tracking-widest text-center uppercase text-muted">2</p>
+        <p class="font-mono text-12 font-medium leading-none tracking-widest text-center uppercase text-muted">3</p>
+        <p class="font-mono text-12 font-medium leading-none tracking-widest text-center uppercase text-muted">4</p>
+        <p class="font-mono text-12 font-medium leading-none tracking-widest text-center uppercase text-muted">5</p>
+        <p class="font-mono text-12 font-medium leading-none tracking-widest text-center uppercase text-muted">6</p>
+        <p class="font-mono text-12 font-medium leading-none tracking-widest text-center uppercase text-muted">7</p>
+        <p class="font-mono text-12 font-medium leading-none tracking-widest text-center uppercase text-muted">8</p>
+        <p class="font-mono text-12 font-medium leading-none tracking-widest text-center uppercase text-muted">9</p>
       </div>
     </div>
-
-    <div class="sol-gantt__body">
-      <ol class="sol-gantt__rows">
-        <!-- data-sol-task = machine key; data-start / data-end = shift numbers (1 based, inclusive).
-             The task colour is the computed color of the bar, set per row here and owned by Webflow. -->
-        <li class="sol-gantt__row" data-sol-task="dig" data-start="1" data-end="5" tabindex="0">
-          <div class="sol-gantt__who">
-            <span class="sol-gantt__name" data-sol-task-name>Cut the pad</span>
-            <span class="sol-gantt__chip" data-sol-task-chip><span data-when="unassigned">Unassigned</span><span data-when="assigned" hidden>Excavator 01</span></span>
+    <div class="relative border-t border-white-10" data-sol-gantt-body>
+      <ol class="p-0 m-0" data-sol-gantt-rows>
+        <li class="grid items-center gap-x-8" data-sol-task="dig" data-start="1" data-end="5" tabindex="0">
+          <div class="flex flex-col justify-center min-w-0" data-sol-gantt-who>
+            <p class="text-12 leading-tight truncate" data-sol-task-name>Cut the pad</p>
+            <div class="inline-flex items-center self-start h-16 max-w-full px-4 border border-white-10 text-muted overflow-hidden" data-sol-task-chip>
+              <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase whitespace-nowrap" data-when="unassigned">Unassigned</p>
+              <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase whitespace-nowrap" data-when="assigned" hidden>Excavator 01</p>
+            </div>
           </div>
-          <div class="sol-gantt__track"><div class="sol-gantt__bar" data-sol-task-bar style="color: var(--sol-ui-task-dig)"><span class="sol-gantt__fill" data-sol-task-fill></span></div></div>
+          <div class="self-stretch relative" data-sol-gantt-track>
+            <div class="absolute overflow-hidden" data-sol-task-bar data-sol-color="dig">
+              <div class="absolute inset-0" data-sol-task-fill></div>
+            </div>
+          </div>
         </li>
-        <li class="sol-gantt__row" data-sol-task="truck1" data-start="1" data-end="5" tabindex="0">
-          <div class="sol-gantt__who">
-            <span class="sol-gantt__name" data-sol-task-name>Haul cut to fill</span>
-            <span class="sol-gantt__chip" data-sol-task-chip><span data-when="unassigned">Unassigned</span><span data-when="assigned" hidden>Truck 01</span></span>
+        <li class="grid items-center gap-x-8" data-sol-task="truck1" data-start="1" data-end="5" tabindex="0">
+          <div class="flex flex-col justify-center min-w-0" data-sol-gantt-who>
+            <p class="text-12 leading-tight truncate" data-sol-task-name>Haul cut to fill</p>
+            <div class="inline-flex items-center self-start h-16 max-w-full px-4 border border-white-10 text-muted overflow-hidden" data-sol-task-chip>
+              <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase whitespace-nowrap" data-when="unassigned">Unassigned</p>
+              <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase whitespace-nowrap" data-when="assigned" hidden>Truck 01</p>
+            </div>
           </div>
-          <div class="sol-gantt__track"><div class="sol-gantt__bar" data-sol-task-bar style="color: var(--sol-ui-task-truck1)"><span class="sol-gantt__fill" data-sol-task-fill></span></div></div>
+          <div class="self-stretch relative" data-sol-gantt-track>
+            <div class="absolute overflow-hidden" data-sol-task-bar data-sol-color="truck1">
+              <div class="absolute inset-0" data-sol-task-fill></div>
+            </div>
+          </div>
         </li>
-        <li class="sol-gantt__row" data-sol-task="truck2" data-start="2" data-end="6" tabindex="0">
-          <div class="sol-gantt__who">
-            <span class="sol-gantt__name" data-sol-task-name>Haul cut to fill</span>
-            <span class="sol-gantt__chip" data-sol-task-chip><span data-when="unassigned">Unassigned</span><span data-when="assigned" hidden>Truck 02</span></span>
+        <li class="grid items-center gap-x-8" data-sol-task="truck2" data-start="2" data-end="6" tabindex="0">
+          <div class="flex flex-col justify-center min-w-0" data-sol-gantt-who>
+            <p class="text-12 leading-tight truncate" data-sol-task-name>Haul cut to fill</p>
+            <div class="inline-flex items-center self-start h-16 max-w-full px-4 border border-white-10 text-muted overflow-hidden" data-sol-task-chip>
+              <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase whitespace-nowrap" data-when="unassigned">Unassigned</p>
+              <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase whitespace-nowrap" data-when="assigned" hidden>Truck 02</p>
+            </div>
           </div>
-          <div class="sol-gantt__track"><div class="sol-gantt__bar" data-sol-task-bar style="color: var(--sol-ui-task-truck2)"><span class="sol-gantt__fill" data-sol-task-fill></span></div></div>
+          <div class="self-stretch relative" data-sol-gantt-track>
+            <div class="absolute overflow-hidden" data-sol-task-bar data-sol-color="truck2">
+              <div class="absolute inset-0" data-sol-task-fill></div>
+            </div>
+          </div>
         </li>
-        <li class="sol-gantt__row" data-sol-task="dozer" data-start="3" data-end="8" tabindex="0">
-          <div class="sol-gantt__who">
-            <span class="sol-gantt__name" data-sol-task-name>Spread and grade fill</span>
-            <span class="sol-gantt__chip" data-sol-task-chip><span data-when="unassigned">Unassigned</span><span data-when="assigned" hidden>Dozer 02</span></span>
+        <li class="grid items-center gap-x-8" data-sol-task="dozer" data-start="3" data-end="8" tabindex="0">
+          <div class="flex flex-col justify-center min-w-0" data-sol-gantt-who>
+            <p class="text-12 leading-tight truncate" data-sol-task-name>Spread and grade fill</p>
+            <div class="inline-flex items-center self-start h-16 max-w-full px-4 border border-white-10 text-muted overflow-hidden" data-sol-task-chip>
+              <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase whitespace-nowrap" data-when="unassigned">Unassigned</p>
+              <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase whitespace-nowrap" data-when="assigned" hidden>Dozer 02</p>
+            </div>
           </div>
-          <div class="sol-gantt__track"><div class="sol-gantt__bar" data-sol-task-bar style="color: var(--sol-ui-task-dozer)"><span class="sol-gantt__fill" data-sol-task-fill></span></div></div>
+          <div class="self-stretch relative" data-sol-gantt-track>
+            <div class="absolute overflow-hidden" data-sol-task-bar data-sol-color="dozer">
+              <div class="absolute inset-0" data-sol-task-fill></div>
+            </div>
+          </div>
         </li>
-        <li class="sol-gantt__row" data-sol-task="roller" data-start="5" data-end="9" tabindex="0">
-          <div class="sol-gantt__who">
-            <span class="sol-gantt__name" data-sol-task-name>Compact fill</span>
-            <span class="sol-gantt__chip" data-sol-task-chip><span data-when="unassigned">Unassigned</span><span data-when="assigned" hidden>Roller 03</span></span>
+        <li class="grid items-center gap-x-8" data-sol-task="roller" data-start="5" data-end="9" tabindex="0">
+          <div class="flex flex-col justify-center min-w-0" data-sol-gantt-who>
+            <p class="text-12 leading-tight truncate" data-sol-task-name>Compact fill</p>
+            <div class="inline-flex items-center self-start h-16 max-w-full px-4 border border-white-10 text-muted overflow-hidden" data-sol-task-chip>
+              <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase whitespace-nowrap" data-when="unassigned">Unassigned</p>
+              <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase whitespace-nowrap" data-when="assigned" hidden>Roller 03</p>
+            </div>
           </div>
-          <div class="sol-gantt__track"><div class="sol-gantt__bar" data-sol-task-bar style="color: var(--sol-ui-task-roller)"><span class="sol-gantt__fill" data-sol-task-fill></span></div></div>
+          <div class="self-stretch relative" data-sol-gantt-track>
+            <div class="absolute overflow-hidden" data-sol-task-bar data-sol-color="roller">
+              <div class="absolute inset-0" data-sol-task-fill></div>
+            </div>
+          </div>
         </li>
       </ol>
-      <!-- playhead: the script moves it across the track column while the schedule runs -->
-      <div class="sol-gantt__sweep" aria-hidden="true"><div class="sol-gantt__playhead" data-sol-gantt-playhead></div></div>
+      <div class="absolute overflow-hidden pointer-events-none" data-sol-gantt-sweep aria-hidden="true">
+        <div class="absolute inset-0" data-sol-gantt-playhead></div>
+      </div>
     </div>
-
-    <div class="sol-gantt__foot">
-      <span class="sol-gantt__count"><span class="sol-gantt__label">Assigned</span> <span data-sol-gantt-count>0 / 5</span></span>
-      <button type="button" class="sol-btn" data-sol-gantt-replay>Replay</button>
+    <div class="flex items-center justify-between gap-16" data-sol-gantt-foot>
+      <div class="flex items-center gap-8">
+        <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase text-muted">Assigned</p>
+        <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase text-text" data-sol-gantt-count>0 / 5</p>
+      </div>
+      <button class="inline-flex items-center justify-center gap-8 min-h-32 px-12 py-4 border border-white-10 font-mono text-12 font-medium leading-none tracking-widest uppercase whitespace-nowrap text-muted cursor-pointer" type="button" data-sol-btn data-sol-gantt-replay>Replay</button>
     </div>
   </div>
-
-  <!-- Planning: sequence controls. Hidden unless the Planning tab is active. -->
-  <div class="sol-plan" data-sol-plan hidden>
-    <div class="sol-plan__bar">
-      <div class="sol-plan__steps" role="group" aria-label="Planning steps">
-        <button type="button" class="sol-btn" data-sol-plan-step="0"><span class="sol-plan__n">1</span> Drawing</button>
-        <button type="button" class="sol-btn" data-sol-plan-step="1"><span class="sol-plan__n">2</span> Terrain</button>
-        <button type="button" class="sol-btn" data-sol-plan-step="2"><span class="sol-plan__n">3</span> Cut / fill</button>
-        <button type="button" class="sol-btn" data-sol-plan-step="3"><span class="sol-plan__n">4</span> Simulate</button>
+  <div class="flex flex-col gap-12 width-full p-16 border border-white-10" data-sol-plan hidden>
+    <div class="grid items-center gap-16" data-sol-plan-bar>
+      <div class="flex gap-8" data-sol-plan-steps role="group" aria-label="Planning steps">
+        <button class="inline-flex items-center justify-center gap-8 min-h-32 px-12 py-4 border border-white-10 font-mono text-12 font-medium leading-none tracking-widest uppercase whitespace-nowrap text-muted cursor-pointer" type="button" data-sol-btn data-sol-plan-step="0">1 Drawing</button>
+        <button class="inline-flex items-center justify-center gap-8 min-h-32 px-12 py-4 border border-white-10 font-mono text-12 font-medium leading-none tracking-widest uppercase whitespace-nowrap text-muted cursor-pointer" type="button" data-sol-btn data-sol-plan-step="1">2 Terrain</button>
+        <button class="inline-flex items-center justify-center gap-8 min-h-32 px-12 py-4 border border-white-10 font-mono text-12 font-medium leading-none tracking-widest uppercase whitespace-nowrap text-muted cursor-pointer" type="button" data-sol-btn data-sol-plan-step="2">3 Cut / fill</button>
+        <button class="inline-flex items-center justify-center gap-8 min-h-32 px-12 py-4 border border-white-10 font-mono text-12 font-medium leading-none tracking-widest uppercase whitespace-nowrap text-muted cursor-pointer" type="button" data-sol-btn data-sol-plan-step="3">4 Simulate</button>
       </div>
-      <!-- the label that shows is the current state; its text says what the button does -->
-      <button type="button" class="sol-btn sol-plan__play" data-sol-plan-play aria-pressed="true">
-        <span data-when="playing"><svg class="sol-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2h3v12H4zM9 2h3v12H9z" fill="currentColor"/></svg> Pause</span>
-        <span data-when="paused" hidden><svg class="sol-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2l9 6-9 6z" fill="currentColor"/></svg> Play</span>
+      <button class="inline-flex items-center justify-center gap-8 min-h-32 px-12 py-4 border border-white-10 font-mono text-12 font-medium leading-none tracking-widest uppercase whitespace-nowrap text-muted cursor-pointer" type="button" data-sol-btn data-sol-plan-play aria-pressed="true">
+        <span data-when="playing">Pause</span>
+        <span data-when="paused" hidden>Play</span>
       </button>
-      <input class="sol-plan__seek" type="range" min="0" max="1000" step="1" value="0" data-sol-plan-seek aria-label="Seek the planning sequence">
+      <input type="range" min="0" max="1000" step="1" value="0" data-sol-plan-seek aria-label="Seek the planning sequence">
     </div>
-    <div class="sol-plan__info">
-      <p class="sol-plan__readout">
-        <span data-sol-plan-readout="0">Existing ground, 2D drawing</span>
-        <span data-sol-plan-readout="1" hidden>Same drawing, now in 3D</span>
-        <span data-sol-plan-readout="2" hidden>Red removes, blue adds</span>
-        <span data-sol-plan-readout="3" hidden>Day <span data-sol-plan-day>0</span> of <span data-sol-plan-days>0</span> · moved <span data-sol-plan-moved>0</span> of <span data-sol-plan-total>0</span> on site</span>
-      </p>
-      <!-- static legend, the script shows it from step 2 -->
-      <div class="sol-plan__legend" data-sol-plan-legend hidden>
-        <span class="sol-plan__key"><i class="sol-plan__swatch sol-plan__swatch--cut"></i> Above target grade: remove</span>
-        <span class="sol-plan__key"><i class="sol-plan__swatch sol-plan__swatch--fill"></i> Below target grade: add</span>
+    <div class="flex flex-wrap items-center justify-between gap-x-24 gap-y-8" data-sol-plan-info>
+      <div class="flex items-center" data-sol-plan-readouts>
+        <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase text-text" data-sol-plan-readout="0">Existing ground, 2D drawing</p>
+        <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase text-text" data-sol-plan-readout="1" hidden>Same drawing, now in 3D</p>
+        <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase text-text" data-sol-plan-readout="2" hidden>Red removes, blue adds</p>
+        <div class="flex flex-wrap items-center gap-8" data-sol-plan-readout="3" hidden>
+          <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase text-text">Day</p>
+          <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase text-text" data-sol-plan-day>0</p>
+          <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase text-text">of</p>
+          <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase text-text" data-sol-plan-days>0</p>
+          <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase text-text">·</p>
+          <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase text-text">moved</p>
+          <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase text-text" data-sol-plan-moved>0</p>
+          <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase text-text">of</p>
+          <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase text-text" data-sol-plan-total>0</p>
+          <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase text-text">on site</p>
+        </div>
+      </div>
+      <div class="flex flex-wrap gap-x-16 gap-y-4" data-sol-plan-legend hidden>
+        <div class="flex items-center gap-8">
+          <div class="size-12" data-sol-swatch="cut"></div>
+          <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase text-muted">Above target grade: remove</p>
+        </div>
+        <div class="flex items-center gap-8">
+          <div class="size-12" data-sol-swatch="fill"></div>
+          <p class="font-mono text-12 font-medium leading-none tracking-widest uppercase text-muted">Below target grade: add</p>
+        </div>
       </div>
     </div>
   </div>
-
 </div>
