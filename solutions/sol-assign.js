@@ -19,7 +19,7 @@ const clamp01 = v => (v < 0 ? 0 : v > 1 ? 1 : v);
 const { KEYS, MS, TRK } = MA;
 const NK = KEYS.length;
 const MODEL = [0, 3, 4, 1, 2];   // key -> index in solutions.js's machine order [exc, dozer, roller, truck 1, truck 2]; see MACH below
-const FOCUS_DIM = 0.3, DRAW_S = 0.6, PING_S = 1.15;
+const FOCUS_DIM = 0.3, DRAW_S = 0.6, PING_S = 0.8;
 
 // colour strings from the page: "#rgb", "#rrggbb", "rgb(r, g, b)" / "rgba(...)". Parsed into o = [r, g, b] (0..255); false when unreadable.
 function parseColor(s, o) {
@@ -49,17 +49,49 @@ export function createAssign({ THREE, scene, RES, PRU, TU, field, pal, low, phon
   const drawn = [false, false, false, false, false];   // the work lines of this key were built for its current assignment
   let p = 0, focus = -1, wAsg = 0, resetPending = false, held = false, clockT = 0, lastW = 0;
   const M = MA.makeMach(), B = MA.makeBodies();
-  const idleOn = [false, false, false, false, false];
+  const W0 = [0, 0, 0, 0, 0], W1 = [1, 1, 1, 1, 1];   // each machine's window of p (the assign's from / to), default the whole run
 
-  // ------------------------------------------------------------------ work drawings: one line set per machine (its own colour), one ring set per machine
+  // ------------------------------------------------------------------ work drawings: per machine a translucent fill (grown from the machine outward), a solid outline,
+  // moving direction chevrons, and two ping rings; all in the task colour. Lines use the one line program; the fill is one small flat-colour program (warm() compiles it).
   const mkLines = (maxSeg, width) => {
     const s = lineSet(THREE, lineMaterial(THREE, RES, PRU, TU, new THREE.Color(pal.accent), { width }), maxSeg);
-    s.mesh.renderOrder = 4; s.mesh.visible = false; scene.add(s.mesh); return s;
+    s.mesh.renderOrder = 5; s.mesh.visible = false; scene.add(s.mesh); return s;
   };
-  const W_WORK = LOWQ ? 1.1 : 1.5, W_RING = LOWQ ? 1.4 : 1.9;
-  const work = KEYS.map(() => mkLines(260, W_WORK)), ring = KEYS.map(() => mkLines(48, W_RING));
-  const gY = (x, z) => ground(x, z) + 0.2;
-  // polyline of points (arrays of [x, z]) into a set, subdivided to about 1 m so it follows the ground; t runs over the whole drawing (draw-on order)
+  const W_LINE = LOWQ ? 1.8 : 2.4, W_ARROW = LOWQ ? 1.6 : 2.0, W_RING = LOWQ ? 1.6 : 2.2, FILL_A = LOWQ ? 0.2 : 0.26;
+  const work = KEYS.map(() => mkLines(160, W_LINE)), arrows = KEYS.map(() => mkLines(120, W_ARROW));
+  const ring = KEYS.map(() => mkLines(48, W_RING)), ring2 = KEYS.map(() => mkLines(48, W_RING));
+  // the fill: positions + aD (distance from the machine, 0..1, for the grow); preallocated, written when the task lands
+  const FILL_V = 160, FILL_I = 6 * 120;
+  const mkFill = () => {
+    const pos = new Float32Array(FILL_V * 3), ad = new Float32Array(FILL_V), idx = new Uint16Array(FILL_I);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('aD', new THREE.BufferAttribute(ad, 1)); geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5); geo.setDrawRange(0, 0);
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { uColor: { value: new THREE.Color(pal.accent) }, uOpacity: { value: 0 }, uGrow: { value: 0 } },
+      transparent: true, depthWrite: false, depthTest: true, side: THREE.DoubleSide,
+      vertexShader: 'attribute float aD; varying float vD; void main(){ vD = aD; gl_Position = projectionMatrix*modelViewMatrix*vec4(position, 1.); }',
+      fragmentShader: 'uniform vec3 uColor; uniform float uOpacity, uGrow; varying float vD; void main(){ float a = uOpacity*(1. - smoothstep(uGrow - .1, uGrow, vD)); if (a < .004) discard; gl_FragColor = vec4(uColor, a); }',
+    });
+    const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.renderOrder = 3; mesh.visible = false; scene.add(mesh);
+    return { mesh, geo, mat, pos, ad, idx, nv: 0, ni: 0, ox: 0, oz: 0 };
+  };
+  const fill = KEYS.map(mkFill);
+  const gY = (x, z) => ground(x, z) + 0.2, gF = (x, z) => ground(x, z) + 0.12;
+  // fill writers: begin(f, ox, oz) sets the grow origin; vtx(f, x, z) appends a vertex (draped); quad(f, a, b, c, d) two triangles; end(f) normalises aD and commits
+  const fBegin = (f, ox, oz) => { f.nv = 0; f.ni = 0; f.ox = ox; f.oz = oz; };
+  const fVtx = (f, x, z) => { const i = f.nv++; f.pos[i * 3] = x; f.pos[i * 3 + 1] = gF(x, z); f.pos[i * 3 + 2] = z; f.ad[i] = Math.hypot(x - f.ox, z - f.oz); return i; };
+  const fQuad = (f, a, b, c, d) => { const o = f.ni; f.idx[o] = a; f.idx[o + 1] = b; f.idx[o + 2] = c; f.idx[o + 3] = a; f.idx[o + 4] = c; f.idx[o + 5] = d; f.ni += 6; };
+  const fEnd = (f) => { let m = 1e-3; for (let i = 0; i < f.nv; i++) if (f.ad[i] > m) m = f.ad[i]; for (let i = 0; i < f.nv; i++) f.ad[i] /= m;
+    const A = f.geo.attributes; A.position.needsUpdate = true; A.aD.needsUpdate = true; f.geo.index.needsUpdate = true; f.geo.setDrawRange(0, f.ni); };
+  // a grid over a mapped rectangle: fn(a, b) with a, b in 0..1 writes pa
+  const pa = [0, 0], pb = [0, 0], pp = { x: 0, z: 0, yaw: 0 };
+  function fGrid(f, fn, na, nb) {
+    const base = f.nv;
+    for (let j = 0; j <= nb; j++) for (let i = 0; i <= na; i++) { fn(i / na, j / nb, pa); fVtx(f, pa[0], pa[1]); }
+    for (let j = 0; j < nb; j++) for (let i = 0; i < na; i++) { const a = base + j * (na + 1) + i; fQuad(f, a, a + 1, a + na + 2, a + na + 1); }
+  }
+  // line writers (the outline's t runs along its whole length so the draw-on follows it)
   let wI = 0, wTot = 1, wAcc = 0;
   function seg(set, ax, az, bx, bz, k) {   // one draped segment, a long one is cut so it stays on the ground
     const n = Math.max(1, Math.min(8, Math.ceil(Math.hypot(bx - ax, bz - az) / 1.2)));
@@ -68,63 +100,72 @@ export function createAssign({ THREE, scene, RES, PRU, TU, field, pal, low, phon
       set.set(wI++, x0, gY(x0, z0), z0, x1, gY(x1, z1), z1, wAcc / wTot, (wAcc + l) / wTot, k); wAcc += l;
     }
   }
-  const chev = (set, x, z, dx, dz, k) => {   // an arrow head ">" at (x, z) pointing along (dx, dz)
+  const chev = (set, x, z, dx, dz, sz, k) => {   // an arrow head ">" at (x, z) pointing along (dx, dz), sz m half-width
     const nx = -dz, nz = dx;
-    seg(set, x - dx * 0.9 + nx * 0.95, z - dz * 0.9 + nz * 0.95, x + dx * 0.55, z + dz * 0.55, k);
-    seg(set, x - dx * 0.9 - nx * 0.95, z - dz * 0.9 - nz * 0.95, x + dx * 0.55, z + dz * 0.55, k);
+    seg(set, x - dx * sz + nx * sz, z - dz * sz + nz * sz, x + dx * sz * 0.6, z + dz * sz * 0.6, k);
+    seg(set, x - dx * sz - nx * sz, z - dz * sz - nz * sz, x + dx * sz * 0.6, z + dz * sz * 0.6, k);
   };
-  const pad = (u, v, out) => { out[0] = MA.padX(u, v); out[1] = MA.padZ(u, v); return out; };
-  const pa = [0, 0], pb = [0, 0];
-  // pass 1 only measures the length (wTot), pass 2 writes with t = distance / length
   function twice(set, fn) { wI = 0; wAcc = 0; wTot = 1e9; fn(set); wTot = Math.max(1, wAcc); wI = 0; wAcc = 0; fn(set); set.commit(wI); }
-  function buildDig(set) {
-    twice(set, s => {
-      const P = MA.CUT; for (let i = 0; i < 4; i++) seg(s, P[i][0], P[i][1], P[(i + 1) % 4][0], P[(i + 1) % 4][1], 1);
-      if (LOWQ) return;
-      // hatch: diagonal strokes across the pit, clipped to its rectangle (pit frame), a light fill
-      const Z = SITE.pit, c = Math.cos(Z.rot), sn = Math.sin(Z.rot), gap = 1.45;
-      for (let d = -Z.hx - Z.hz + gap * 0.5; d < Z.hx + Z.hz; d += gap) {
-        // line lz = lx - d, inside |lx| <= hx, |lz| <= hz
-        const lx0 = Math.max(-Z.hx, d - Z.hz), lx1 = Math.min(Z.hx, d + Z.hz); if (lx1 - lx0 < 0.3) continue;
-        const ax = Z.x + lx0 * c + (lx0 - d) * sn, az = Z.z - lx0 * sn + (lx0 - d) * c, bx = Z.x + lx1 * c + (lx1 - d) * sn, bz = Z.z - lx1 * sn + (lx1 - d) * c;
-        seg(s, ax, az, bx, bz, 0.45);
+  const padPt = (u, v, out) => { out[0] = MA.padX(u, v); out[1] = MA.padZ(u, v); return out; };
+  const WZ = { x: [0, 0, 0, 0, 0], z: [0, 0, 0, 0, 0] };   // where the leader from the tag lands: the middle of each work area
+  const WPTS = KEYS.map(() => new Float32Array(2 * 24)), WN = [0, 0, 0, 0, 0];   // screen-box points of each area (world x, z), for the shot's envelope and the checks
+  const wPts = (k, i, x, z) => { WPTS[k][i * 2] = x; WPTS[k][i * 2 + 1] = z; if (i + 1 > WN[k]) WN[k] = i + 1; };
+  // a closed rectangle outline plus its corner ticks
+  function rectOutline(s, P) { for (let i = 0; i < 4; i++) seg(s, P[i][0], P[i][1], P[(i + 1) % 4][0], P[(i + 1) % 4][1], 1); }
+
+  function buildDig(k) {
+    const Z = SITE.pit, c = Math.cos(Z.rot), sn = Math.sin(Z.rot), hx = Z.hx + MA.DIG_M, hz = Z.hz + MA.DIG_M;
+    const P = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [Z.x + a * hx * c + b * hz * sn, Z.z - a * hx * sn + b * hz * c]);
+    const f = fill[k]; fBegin(f, E.x, E.z);
+    fGrid(f, (a, b, o) => { const la = (a * 2 - 1) * hx, lb = (b * 2 - 1) * hz; o[0] = Z.x + la * c + lb * sn; o[1] = Z.z - la * sn + lb * c; }, 8, 8); fEnd(f);
+    twice(work[k], s => rectOutline(s, P));
+    arrowsOff(k);
+    WN[k] = 0; for (let i = 0; i < 4; i++) wPts(k, i, P[i][0], P[i][1]);
+    WZ.x[k] = Z.x; WZ.z[k] = Z.z;
+  }
+  const arrowsOff = k => { arrows[k].commit(0); };
+  const bandSamples = [0, 0, 0, 0];
+  function buildTruck(k, j) {
+    const R = MA.LANES[j], half = MA.ROAD_W / 2, len = R.len + 2.5, f = fill[k], st = j === 0 ? R.len : 0;
+    MA.laneAt(j, st, pp); fBegin(f, pp.x, pp.z);
+    const n = Math.max(2, Math.ceil(len / 1.2)), base = f.nv;
+    for (let i = 0; i <= n; i++) {
+      MA.laneAt(j, len * i / n - 0.0, pp); const nx = Math.sin(pp.yaw), nz = Math.cos(pp.yaw);   // left normal of (cos yaw, -sin yaw)
+      fVtx(f, pp.x + nx * half, pp.z + nz * half); fVtx(f, pp.x - nx * half, pp.z - nz * half);
+    }
+    for (let i = 0; i < n; i++) { const a = base + i * 2; fQuad(f, a, a + 1, a + 3, a + 2); }
+    fEnd(f);
+    // the two edges of the road, and the end bar
+    twice(work[k], s => {
+      for (const side of [1, -1]) for (let i = 0; i < n; i++) {
+        MA.laneAt(j, len * i / n, pp); const x0 = pp.x + Math.sin(pp.yaw) * half * side, z0 = pp.z + Math.cos(pp.yaw) * half * side;
+        MA.laneAt(j, len * (i + 1) / n, pp); seg(s, x0, z0, pp.x + Math.sin(pp.yaw) * half * side, pp.z + Math.cos(pp.yaw) * half * side, 1);
       }
+      MA.laneAt(j, len, pp); const nx = Math.sin(pp.yaw), nz = Math.cos(pp.yaw);
+      seg(s, pp.x + nx * half, pp.z + nz * half, pp.x - nx * half, pp.z - nz * half, 1);
     });
+    // chevrons inside the road, moving (the line shader's flow)
+    twice(arrows[k], s => { const step = LOWQ ? 4.5 : 3.2; for (let d = 1.6; d < len - 1; d += step) { MA.laneAt(j, d, pp); chev(s, pp.x, pp.z, Math.cos(pp.yaw), -Math.sin(pp.yaw), 0.8, 1); } });
+    WN[k] = 0; for (let i = 0; i <= 6; i++) { MA.laneAt(j, len * i / 6, pp); wPts(k, i, pp.x, pp.z); }
+    MA.laneAt(j, len * 0.5, pp); WZ.x[k] = pp.x; WZ.z[k] = pp.z;
   }
-  function buildTruck(set, j) {
-    const R = MA.LANES[j];
-    twice(set, s => {
-      for (let i = 0; i + 1 < R.n; i += 1) seg(s, R.x[i], R.z[i], R.x[i + 1], R.z[i + 1], 1);
-      // direction ticks every 4 m, a bar across the lane at the tip stop
-      const st = LOWQ ? 6 : 4; MA.laneAt(j, 0, pp);
-      for (let d = 3; d < R.len - 2; d += st) { MA.laneAt(j, d, pp); chev(s, pp.x, pp.z, Math.cos(pp.yaw), -Math.sin(pp.yaw), 1); }
-      MA.laneAt(j, R.len, pp); const dx = Math.cos(pp.yaw), dz = -Math.sin(pp.yaw);
-      seg(s, pp.x - dz * 2.6 + dx * 0.4, pp.z + dx * 2.6 + dz * 0.4, pp.x + dz * 2.6 + dx * 0.4, pp.z - dx * 2.6 + dz * 0.4, 1);
+  function buildRect(k, A, ox, oz, kind) {   // dozer / roller: a pad-frame rectangle
+    const f = fill[k]; fBegin(f, ox, oz);
+    fGrid(f, (a, b, o) => padPt(A.u0 + (A.u1 - A.u0) * a, A.v0 + (A.v1 - A.v0) * b, o), 10, 6); fEnd(f);
+    twice(work[k], s => {
+      const P = [[A.u0, A.v0], [A.u1, A.v0], [A.u1, A.v1], [A.u0, A.v1]].map(([u, v]) => padPt(u, v, [0, 0]));
+      rectOutline(s, P);
+      if (kind === 'rol') { const L = MA.ROLLER_LANES; for (let i = 0; i < L.v.length; i++) { padPt(L.u0 - 1.6, L.v[i], pa); padPt(L.u1 + 4.6, L.v[i], pb); seg(s, pa[0], pa[1], pb[0], pb[1], 0.7); } }
     });
-  }
-  const pp = { x: 0, z: 0, yaw: 0 };
-  function buildDozer(set) {
-    const L = MA.DOZER_LINE;
-    twice(set, s => {
-      pad(L.u0, L.v, pa); pad(L.u1, L.v, pb); seg(s, pa[0], pa[1], pb[0], pb[1], 1);
-      const dx = Math.cos(SITE.pad.rot), dz = -Math.sin(SITE.pad.rot), st = LOWQ ? 4.5 : 3;
-      for (let u = L.u0 + 2; u < L.u1 - 0.5; u += st) { pad(u, L.v, pa); chev(s, pa[0], pa[1], dx, dz, 1); }
-      // the blade's width at the start and at the end of the push
-      for (const u of [L.u0, L.u1]) { pad(u, L.v - 3.4, pa); pad(u, L.v + 3.4, pb); seg(s, pa[0], pa[1], pb[0], pb[1], 0.55); }
+    const dx = Math.cos(SITE.pad.rot), dz = -Math.sin(SITE.pad.rot);
+    twice(arrows[k], s => {
+      if (kind === 'doz') { for (let u = A.u0 + 2; u < A.u1 - 1; u += LOWQ ? 4.2 : 3.2) { padPt(u, MA.DOZER_LINE.v, pa); chev(s, pa[0], pa[1], dx, dz, 0.95, 1); } }
+      else { const L = MA.ROLLER_LANES; for (let i = 0; i < L.v.length; i++) for (let u = L.u0 - 0.5; u < L.u1 + 4; u += LOWQ ? 3.6 : 2.8) { padPt(u, L.v[i], pa); chev(s, pa[0], pa[1], i & 1 ? dx : -dx, i & 1 ? dz : -dz, 0.7, 1); } }
     });
+    WN[k] = 0; wPts(k, 0, padPt(A.u0, A.v0, pa)[0], pa[1]); wPts(k, 1, padPt(A.u1, A.v0, pa)[0], pa[1]); wPts(k, 2, padPt(A.u1, A.v1, pa)[0], pa[1]); wPts(k, 3, padPt(A.u0, A.v1, pa)[0], pa[1]);
+    padPt((A.u0 + A.u1) / 2, (A.v0 + A.v1) / 2, pa); WZ.x[k] = pa[0]; WZ.z[k] = pa[1];
   }
-  function buildRoller(set) {
-    const L = MA.ROLLER_LANES;
-    twice(set, s => {
-      const dx = -Math.cos(SITE.pad.rot), dz = Math.sin(SITE.pad.rot);   // forward is west along the pad
-      for (let i = 0; i < L.v.length; i++) {
-        pad(L.u0, L.v[i], pa); pad(L.u1, L.v[i], pb); seg(s, pa[0], pa[1], pb[0], pb[1], 1);
-        for (let u = L.u0 + 1.4; u < L.u1 - 0.6; u += LOWQ ? 3.2 : 2.4) { pad(u, L.v[i], pa); chev(s, pa[0], pa[1], dx, dz, 1); }
-        if (i + 1 < L.v.length) { pad(L.u1, L.v[i], pa); pad(L.u1, L.v[i + 1], pb); seg(s, pa[0], pa[1], pb[0], pb[1], 0.55); }   // the step over to the next lane
-      }
-    });
-  }
-  const BUILD = [buildDig, s => buildTruck(s, 0), s => buildTruck(s, 1), buildDozer, buildRoller];
+  const BUILD = [buildDig, k => buildTruck(k, 0), k => buildTruck(k, 1), k => buildRect(3, MA.AREA.doz, MA.READY.doz[0], MA.READY.doz[1], 'doz'), k => buildRect(4, MA.AREA.rol, MA.READY.rol[0], MA.READY.rol[1], 'rol')];
 
   // ------------------------------------------------------------------ machines on the ground (pose from the pure functions)
     function seatXZ(m, x, z, yaw, e, w, kk = 0.8) {   // as sol-crew.js seat(): height from four points, tilt from their slopes
@@ -157,7 +198,7 @@ export function createAssign({ THREE, scene, RES, PRU, TU, field, pal, low, phon
   const ANCH = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]];   // tag anchors (world), key order
   const idleLife = (k, t) => (on[k] ? 1 - MA.sm(0, 0.04, p) : 1) * Math.sin(t * (0.7 + k * 0.13) + k * 1.9);   // a little life while it waits (never past p 0.04)
   function seat(t) {
-    MA.poseAt(M, on, p);
+    MA.poseAt(M, on, p, W0, W1);
     // excavator: body at its home, arm to the pose
     const X = M.exc, ya = E.yaw, life = idleLife(0, t);
     seatXZ(exc, E.x, E.z, ya, 1.8, 1.8, 0.7);
@@ -206,7 +247,7 @@ export function createAssign({ THREE, scene, RES, PRU, TU, field, pal, low, phon
   // ------------------------------------------------------------------ screen: tag anchors, machine boxes (tag layout, picking, the page's chip)
   const SCR = KEYS.map(() => ({ x: 0, y: 0, on: false })), BOX = KEYS.map(() => new Float32Array(4)), pt = [0, 0];
   const hud = createAssignHud(host, pal, { phone: phone, prMax: 2 });
-  const tagState = { w: 0, t: 0, safeTop: 0.2, safeBottom: 0.3, safeLeft: 0, tags: KEYS.map((k, i) => ({ key: k, a: 0, p: [0, 0], text: '', css: '', dim: 1, on: false, hl: 0, box: BOX[i] })) };
+  const tagState = { w: 0, t: 0, safeTop: 0.2, safeBottom: 0.3, safeLeft: 0, tags: KEYS.map((k, i) => ({ key: k, a: 0, p: [0, 0], text: '', name: '', label: '', css: '', dim: 1, on: false, hl: 0, box: BOX[i], wp: [0, 0], wa: 0, rect: new Float32Array(4) })) };
   const TOPH = [5.4, 5.6, 5.6, 5.4, 4.8];   // box heights over the ground (m)
   function grow(k, x, y, z) { if (!project(x, y, z, pt)) return; const b = BOX[k]; b[0] = Math.min(b[0], pt[0]); b[1] = Math.min(b[1], pt[1]); b[2] = Math.max(b[2], pt[0]); b[3] = Math.max(b[3], pt[1]); }
   function growBody(k, bd, h) {
@@ -250,9 +291,10 @@ export function createAssign({ THREE, scene, RES, PRU, TU, field, pal, low, phon
     if (!pickable) return -1;
     if (rc.dirty) readRect();
     const x = (e.clientX - rc.l) * (view.w / rc.w), y = (e.clientY - rc.t) * (view.h / rc.h); let best = -1, bd = 1e9;
+    // the nearest box centre wins where boxes overlap
     for (let k = 0; k < NK; k++) {
       const b = BOX[k], pad4 = 6; if (!SCR[k].on) continue;
-      if (x >= b[0] - pad4 && x <= b[2] + pad4 && y >= b[1] - pad4 && y <= b[3] + pad4) { const d = (x - SCR[k].x) ** 2 + (y - SCR[k].y) ** 2; if (d < bd) { bd = d; best = k; } }
+      if (x >= b[0] - pad4 && x <= b[2] + pad4 && y >= b[1] - pad4 && y <= b[3] + pad4) { const d = (x - (b[0] + b[2]) * 0.5) ** 2 + (y - (b[1] + b[3]) * 0.5) ** 2; if (d < bd) { bd = d; best = k; } }
     }
     return best;
   }
@@ -265,7 +307,7 @@ export function createAssign({ THREE, scene, RES, PRU, TU, field, pal, low, phon
   // ------------------------------------------------------------------ events from the page
   const rgbTmp = [0, 0, 0];
   function clearAll() {
-    for (let k = 0; k < NK; k++) { on[k] = false; label[k] = ''; assignT[k] = -1e9; pingT[k] = -1e9; drawn[k] = false; work[k].mesh.visible = false; ring[k].mesh.visible = false; dimK[k] = dimGoal[k] = 1; }
+    for (let k = 0; k < NK; k++) { on[k] = false; label[k] = ''; assignT[k] = -1e9; pingT[k] = -1e9; drawn[k] = false; W0[k] = 0; W1[k] = 1; work[k].mesh.visible = arrows[k].mesh.visible = fill[k].mesh.visible = ring[k].mesh.visible = ring2[k].mesh.visible = false; dimK[k] = dimGoal[k] = 1; }
     p = 0; focus = -1; resetPending = false;
   }
   const idleState = () => { for (let k = 0; k < NK; k++) if (on[k] || drawn[k]) return false; return p === 0 && focus < 0 && !resetPending; };
@@ -277,8 +319,10 @@ export function createAssign({ THREE, scene, RES, PRU, TU, field, pal, low, phon
     if (!parseColor(d.color, rgbTmp)) { rgbTmp[0] = 244; rgbTmp[1] = 228; rgbTmp[2] = 200; }
     rgb[k][0] = rgbTmp[0]; rgb[k][1] = rgbTmp[1]; rgb[k][2] = rgbTmp[2]; css[k] = '#' + hex2(rgbTmp[0]) + hex2(rgbTmp[1]) + hex2(rgbTmp[2]);
     label[k] = typeof d.label === 'string' ? d.label : ''; on[k] = true; assignT[k] = clockT; pingT[k] = clockT;
-    work[k].mat.uniforms.uColor.value.set(css[k]); ring[k].mat.uniforms.uColor.value.set(css[k]);
-    BUILD[k](work[k]); drawn[k] = true;
+    work[k].mat.uniforms.uColor.value.set(css[k]); arrows[k].mat.uniforms.uColor.value.set(css[k]); ring[k].mat.uniforms.uColor.value.set(css[k]); ring2[k].mat.uniforms.uColor.value.set(css[k]); fill[k].mat.uniforms.uColor.value.set(css[k]);
+    // the machine's window of the schedule (optional fractions of p); a missing or empty window is the whole run
+    const f0 = +d.from, f1 = +d.to; W0[k] = Number.isFinite(f0) ? clamp01(f0) : 0; W1[k] = Number.isFinite(f1) ? clamp01(f1) : 1; if (W1[k] - W0[k] < 1e-3) { W0[k] = 0; W1[k] = 1; }
+    BUILD[k](k); drawn[k] = true;
     refreshText(k);
   };
   const onRun = e => { const v = e && e.detail ? +e.detail.p : NaN; if (Number.isFinite(v)) p = clamp01(v); };
@@ -291,23 +335,22 @@ export function createAssign({ THREE, scene, RES, PRU, TU, field, pal, low, phon
 
   // tag words: machine names from the section's data-sol-tag-* attributes (set by solutions.js through setNames)
   const names = ['Excavator 01', 'Truck 01', 'Truck 02', 'Dozer 02', 'Roller 03'];
-  function refreshText(k) { tagState.tags[k].text = on[k] && label[k] ? names[k] + ' · ' + label[k] : names[k]; tagState.tags[k].css = on[k] ? css[k] : ''; tagState.tags[k].on = on[k]; }
+  function refreshText(k) { const T = tagState.tags[k]; T.name = names[k]; T.label = on[k] ? label[k] : ''; T.text = T.label ? names[k] + ' · ' + T.label : names[k]; T.css = on[k] ? css[k] : ''; T.on = on[k]; }
 
   // ------------------------------------------------------------------ rings (the ping when a machine receives its task)
-  const RING_N = 44, ringBase = [7.5, 9.5, 9.5, 8.5, 7];
-  function ringFrame(k) {
-    const age = clockT - pingT[k], S = ring[k].mat.uniforms;
-    if (age < 0 || age > PING_S) { ring[k].mesh.visible = false; return; }
-    const f = age / PING_S, rad = ringBase[k] * (0.55 + 0.9 * (1 - (1 - f) * (1 - f))), cx = ANCH[k][0], cz = ANCH[k][2];
+  const RING_N = 44, ringBase = [7.5, 9.5, 9.5, 8.5, 7], RING2_DELAY = 0.22;
+  function ringFrame(k, set, delay) {   // two rings, the second a little behind the first
+    const age = clockT - pingT[k] - delay, S = set.mat.uniforms;
+    if (age < 0 || age > PING_S) { set.mesh.visible = false; return; }
+    const f = age / PING_S, rad = ringBase[k] * (0.45 + 1.0 * (1 - (1 - f) * (1 - f))), cx = ANCH[k][0], cz = ANCH[k][2];
     // the ring is centred on the machine's middle (the tag anchor's ground point; trucks: the point between the units)
     let mx = cx, mz = cz;
     if (k === 1 || k === 2) { const T = M.tr[k - 1], hx = T.fx - Math.cos(T.yf) * TRK.LF, hz = T.fz + Math.sin(T.yf) * TRK.LF; mx = (T.fx + hx) / 2 - Math.cos(T.yr) * 1.5; mz = (T.fz + hz) / 2 + Math.sin(T.yr) * 1.5; }
-    const set = ring[k];
     for (let i = 0; i < RING_N; i++) {
       const a0 = i / RING_N * Math.PI * 2, a1 = (i + 1) / RING_N * Math.PI * 2, x0 = mx + Math.cos(a0) * rad, z0 = mz + Math.sin(a0) * rad, x1 = mx + Math.cos(a1) * rad, z1 = mz + Math.sin(a1) * rad;
       set.set(i, x0, gY(x0, z0), z0, x1, gY(x1, z1), z1, i / RING_N, (i + 1) / RING_N, 1);
     }
-    set.commit(RING_N); set.mesh.visible = true; S.uOpacity.value = Math.pow(1 - f, 1.4) * 0.95 * Math.min(1, lastW * 2 - 0.2);
+    set.commit(RING_N); set.mesh.visible = true; S.uOpacity.value = Math.pow(1 - f, 1.2) * 1.0 * Math.min(1, lastW * 2 - 0.2);
   }
 
   // ------------------------------------------------------------------ per frame
@@ -319,7 +362,7 @@ export function createAssign({ THREE, scene, RES, PRU, TU, field, pal, low, phon
     if (resetPending && (curMode === 2 || wE < 0.02)) { clearAll(); for (let k = 0; k < NK; k++) refreshText(k); resetPending = false; }
     mode2 = curMode === 2 && wE > 0.5;
     const show = wE > 0.004;
-    if (!show) { hud.clear(); for (let k = 0; k < NK; k++) { work[k].mesh.visible = false; ring[k].mesh.visible = false; SCR[k].on = false; } pickable = false; setCursor(false); return held; }
+    if (!show) { hud.clear(); for (let k = 0; k < NK; k++) { work[k].mesh.visible = arrows[k].mesh.visible = fill[k].mesh.visible = ring[k].mesh.visible = ring2[k].mesh.visible = false; SCR[k].on = false; } pickable = false; setCursor(false); return held; }
     if (hold) {
       seat(t); shadows();
       const a = clamp01((wE - 0.5) / 0.4);
@@ -328,12 +371,17 @@ export function createAssign({ THREE, scene, RES, PRU, TU, field, pal, low, phon
     // dim factors ease toward their goal (about 0.1 s)
     const kd = 1 - Math.exp(-dt * 14);
     for (let k = 0; k < NK; k++) dimK[k] += (dimGoal[k] - dimK[k]) * kd;
-    // work lines: draw on over DRAW_S after the assign, dimmed by focus; rings
+    // the work: the fill grows out from the machine and the outline draws on over DRAW_S after the assign, dimmed by focus; the chevrons flow; two rings
+    const vis0 = Math.min(1, wE * 2 - 0.5);
     for (let k = 0; k < NK; k++) {
-      const s = work[k], U = s.mat.uniforms, age = t - assignT[k], vis = on[k] && drawn[k];
-      s.mesh.visible = vis;
-      if (vis) { U.uReveal.value = 1.08 * MA.sm(0, 1, age / DRAW_S); U.uOpacity.value = Math.min(1, wE * 2 - 0.5) * (focus === k ? 1 : 0.85) * dimK[k]; }
-      if (hold && pingT[k] > -1e8) ringFrame(k); else ring[k].mesh.visible = false;
+      const U = work[k].mat.uniforms, age = t - assignT[k], vis = on[k] && drawn[k], e = MA.sm(0, 1, age / DRAW_S), dk = (focus === k ? 1 : 0.85) * dimK[k] * vis0;
+      work[k].mesh.visible = arrows[k].mesh.visible = fill[k].mesh.visible = vis;
+      if (vis) {
+        U.uReveal.value = 1.08 * e; U.uOpacity.value = dk;
+        const A = arrows[k].mat.uniforms; A.uReveal.value = 1.08 * MA.sm(0.25, 1, age / (DRAW_S * 1.6)); A.uOpacity.value = dk * 0.95;
+        const F = fill[k].mat.uniforms; F.uGrow.value = 1.12 * e; F.uOpacity.value = FILL_A * dk * (focus === k ? 1.35 : 1);
+      }
+      if (hold && pingT[k] > -1e8) { ringFrame(k, ring[k], 0); ringFrame(k, ring2[k], RING2_DELAY); } else ring[k].mesh.visible = ring2[k].mesh.visible = false;
     }
     // tags and screen boxes
     if (hold) boxes();
@@ -343,6 +391,8 @@ export function createAssign({ THREE, scene, RES, PRU, TU, field, pal, low, phon
       S.on = hold && project(A[0], A[1], A[2], pt) && (!phone || (pt[0] > 8 && pt[0] < view.w - 8 && pt[1] > 8 && pt[1] < view.h - 8));
       if (S.on) { S.x = pt[0]; S.y = pt[1]; }
       T.a = S.on ? 1 : 0; T.p[0] = S.x; T.p[1] = S.y; T.dim = dimK[k]; T.hl = focus === k ? 1 : 0;
+      // the leader's far end: the middle of the work area, once the task has landed
+      T.wa = on[k] && drawn[k] && project(WZ.x[k], ground(WZ.x[k], WZ.z[k]) + 0.2, WZ.z[k], pt) ? 1 : 0; if (T.wa) { T.wp[0] = pt[0]; T.wp[1] = pt[1]; }
     }
     tagState.w = w; tagState.t = t; tagState.safeTop = safeTop; tagState.safeBottom = safeBottom; tagState.safeLeft = safeLeft;
     pickable = canPick && curMode === 2 && !flying && wE > 0.9;
@@ -363,8 +413,15 @@ export function createAssign({ THREE, scene, RES, PRU, TU, field, pal, low, phon
     const midU = (x, z) => ((x - SITE.pad.x) * Math.cos(SITE.pad.rot) - (z - SITE.pad.z) * Math.sin(SITE.pad.rot));
     const only = sub === 'cut' ? (x, z) => midU(x, z) < -16 : sub === 'fill' ? (x, z) => midU(x, z) > -17 : null;
     for (let i = 0; i <= 24; i++) { MA.poseAt(mm, all, i / 24); MA.bodiesAt(mm, bodies); for (let b = 0; b < MA.NBODY; b++) addB(bodies[b], only); }
-    if (sub !== 'fill') { for (const [x, z] of MA.CUT) { const g = hD(x, z); pts.push(new THREEv3(x, g, z)); } pts.push(new THREEv3(E.x, hD(E.x, E.z) + 10, E.z)); }
-    if (sub !== 'cut') { const P = SITE.pad; for (const [u, v] of [[-14, -5.5], [14, -5.5], [14, 5.5], [-14, 5.5]]) { const x = MA.padX(u, v), z = MA.padZ(u, v), g = hD(x, z); pts.push(new THREEv3(x, g, z)); } void P; }
+    // the work areas: the grown pit, the two roads, the dozer's and the roller's rectangles
+    const lp = { x: 0, z: 0, yaw: 0 }, gp = (x, z, h = 0) => pts.push(new THREEv3(x, hD(x, z) + h, z));
+    if (sub !== 'fill') {
+      const Z = SITE.pit, c = Math.cos(Z.rot), sn = Math.sin(Z.rot), hx = Z.hx + MA.DIG_M, hz = Z.hz + MA.DIG_M;
+      for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) gp(Z.x + a * hx * c + b * hz * sn, Z.z - a * hx * sn + b * hz * c);
+      gp(E.x, E.z, 10);
+    }
+    for (let j = 0; j < 2; j++) { const R = MA.LANES[j]; for (let i = 0; i <= 6; i++) { MA.laneAt(j, (R.len + 2.5) * i / 6, lp); gp(lp.x, lp.z); } }
+    if (sub !== 'cut') for (const A of [MA.AREA.doz, MA.AREA.rol]) for (const [u, v] of [[A.u0, A.v0], [A.u1, A.v0], [A.u1, A.v1], [A.u0, A.v1]]) gp(MA.padX(u, v), MA.padZ(u, v));
     return pts;
   }
 
@@ -377,7 +434,7 @@ export function createAssign({ THREE, scene, RES, PRU, TU, field, pal, low, phon
     resizeHud(w, h, dpr) { hud.resize(w, h, dpr); },
     get held() { return held; },
     // QA
-    qa: { M, B, on, label, css, rgb, work, ring, SCR, BOX, tagState, dimK, get p() { return p; }, get focus() { return focus; }, get reset() { return resetPending; }, KEYS, boxes, seat, hud, tip, ANCH, OUT, get mode2() { return mode2; }, resetPending: () => resetPending, forceHeld: () => held },
+    qa: { fill, arrows, ring2, WZ, WPTS, WN, W0, W1, PING_S, workBox: k => { const o = [1e9, 1e9, -1e9, -1e9]; for (let i = 0; i < WN[k]; i++) { const x = WPTS[k][i * 2], z = WPTS[k][i * 2 + 1]; if (project(x, ground(x, z) + 0.2, z, pt)) { o[0] = Math.min(o[0], pt[0]); o[1] = Math.min(o[1], pt[1]); o[2] = Math.max(o[2], pt[0]); o[3] = Math.max(o[3], pt[1]); } } return o; }, M, B, on, label, css, rgb, work, ring, SCR, BOX, tagState, dimK, get p() { return p; }, get focus() { return focus; }, get reset() { return resetPending; }, KEYS, boxes, seat, hud, tip, ANCH, OUT, get mode2() { return mode2; }, resetPending: () => resetPending, forceHeld: () => held },
     dispose() {
       if (hasWin) {
         removeEventListener('tf:solutions-assign', onAssign); removeEventListener('tf:solutions-run', onRun); removeEventListener('tf:solutions-focus', onFocus);
@@ -385,7 +442,7 @@ export function createAssign({ THREE, scene, RES, PRU, TU, field, pal, low, phon
       }
       if (canPick) { host.removeEventListener('pointermove', onMove); host.removeEventListener('click', onClick); host.removeEventListener('pointerleave', onLeave); host.style.cursor = ''; }
       if (heapsOwned) heapRestore();
-      for (const s of work.concat(ring)) { s.geo.dispose(); s.mat.dispose(); }
+      for (const s of work.concat(arrows, ring, ring2, fill)) { s.geo.dispose(); s.mat.dispose(); }
       hud.dispose();
     },
   };

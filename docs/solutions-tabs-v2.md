@@ -86,3 +86,7 @@ Scene mode indices stay 0 plan, 1 dig, 2 fleet. `home3d.js` maps `planning: 0, o
 - The page appends one `position: fixed` layer `[data-sol-fly]` to `body` for the flying chips and link lines.
 - Each bar holds `[data-sol-task-fill]` (created by the script if missing); the track holds `[data-sol-gantt-playhead]`.
 
+- `tf:solutions-assign` may carry optional `from` and `to` (fractions 0 to 1 of the schedule, computed by the page as `(data-start - 1) / N` and `data-end / N`, N = shift count, 9 by default). When present, the machine works only inside that window of the run `p` (eased at both ends) and stands ready outside it. When absent it works the whole run.
+- `screenOf(key)`: `x` and `y` are valid only when `visible` is true. When `visible` is false they hold stale values and must not be used.
+- `--sol-safe-left` (a 0 to 1 fraction of the stage width, set on the scene host) reserves the left part of the stage for the page's UI block in Orchestration. The scene fits its shot to the free area and keeps tags out of it.
+- `data-sol-tag-truck1` and `data-sol-tag-truck2` set the tag name of each truck (like the other `data-sol-tag-*` attributes). Defaults are "Truck 01" and "Truck 02".

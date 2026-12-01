@@ -2,7 +2,7 @@
 // renderNow, and the UI's own timeline (the repeating one on gsap's global timeline) is paused and seeked, so every frame is the same every run.
 //   node test/shot-assign.mjs [desktop|phone|tablet|all]     output: test/out/assign/sheet-<name>.jpg (PIL composes the sheet; python3 with Pillow)
 // Frames (desktop): idle, mid first assign (chip in flight), 3 of 5 assigned, all assigned, run at p 0.3 and 0.8, focus on the dozer, a 4-frame switch to Execution.
-// Frames (phone, tablet): idle, assigned, running. GSAP is not committed: GSAP_PATH (default /tmp/gsapscratch/package/dist/gsap.min.js).
+// Frames (phone): idle, assigns 1, 3, 4, 5 and the run at p 0.85 (one wide shot, no pan). Tablet: idle, assigned, running. GSAP is not committed: GSAP_PATH (default /tmp/gsapscratch/package/dist/gsap.min.js).
 import { launch, serve, ORIGIN } from './lib-route.mjs';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { execSync } from 'node:child_process';
 
@@ -31,6 +31,7 @@ async function sheet(name, vp, layout, frames, cols) {
   });
   await page.waitForFunction(() => window.TFSolutions.sol.mode === 2 && !window.TFSolutions.sol.flying, null, { timeout: 120000 });
   await page.evaluate(() => { window.TFSolutions.sol.stop(); }); await page.waitForTimeout(1500);
+  await page.mouse.move(vp.width - 4, 4); await page.waitForTimeout(300);   // park the pointer where it hovers nothing (a stale hover on a row dims the other machines)
   const step = n => page.evaluate(n => window.TFSolutions.sol.renderNow(1 / 60, n), n);
   const seek = t => page.evaluate(t => { window.__tl.time(t, false); }, t);   // (not returned: it is the timeline, which cannot be serialised)
   const files = [];
@@ -64,12 +65,13 @@ if (which === 'desktop' || which === 'all') await sheet('desktop', { width: 1440
   for (let i = 0; i < 4; i++) { await step(i === 0 ? 8 : 18); await snap(`to Execution ${i + 1} / 4`, 150); }
 }, 2);
 if (which === 'phone' || which === 'all') await sheet('phone', { width: 390, height: 844 }, 'phone', async ({ page, step, seek, snap }) => {
+  // phones keep ONE wider shot of the whole line-up (no pan), so every assign shows where it happens: six frames, idle, the excavator, a truck, the dozer, the roller, then the run at its fill end
   await seek(2.6); await step(40); await snap('idle');
-  await seek(flightEnd(4) + 0.5); await step(70); await snap('all five assigned');
-  await seek(T_SCHED + 5 * T_ROW + 0.3 * T_RUN); await step(2); await snap('run p 0.3');
-  await seek(T_SCHED + 5 * T_ROW + 0.8 * T_RUN); await step(2); await snap('run p 0.8');
-  // phones frame the cut end and the fill end in turn on a timer: let the scene clock run on to the fill end
-  for (const t of [2.4, 4.8]) { await page.evaluate(() => window.TFSolutions.sol.renderNow(0.1, 24)); await snap(`scene clock +${t} s (the pan to the fill end)`); }
+  await seek(flightEnd(0) + 0.4); await step(36); await snap('assign 1: excavator (cut end)');
+  await seek(flightEnd(2) + 0.4); await step(36); await snap('assign 3: truck 02');
+  await seek(flightEnd(3) + 0.4); await step(36); await snap('assign 4: dozer (fill end)');
+  await seek(flightEnd(4) + 0.4); await step(60); await snap('assign 5: roller (fill end)');
+  await seek(T_SCHED + 5 * T_ROW + 0.85 * T_RUN); await step(2); await snap('run p 0.85 (the fill end)');
 }, 3);
 if (which === 'tablet' || which === 'all') await sheet('tablet', { width: 820, height: 1180 }, 'tablet', async ({ page, step, seek, snap }) => {
   await seek(2.6); await step(40); await snap('idle');

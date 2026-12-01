@@ -446,6 +446,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     return o;
   }
   let base2B = null, panT = 0, lastExec = false;
+  const ASG_PAN = false;   // Orchestration on phones: one wide shot of the whole line-up, no pan, so every assign is in view when it lands
   function refit() {
     const asp = cw / ch;
     // plan: A the drawing (straight down, north up on wide hosts, turned a quarter on tall ones so the long axis runs down the screen) and
@@ -495,7 +496,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
   // the points' x range in that band. Phones: two framed shots (cut end, fill end) that the pan blends, no panel.
   let asgKeys = null;
   function fitShot(c, pts, left) {
-    const yT = 1 - 2 * SAFE.top, yB = 2 * SAFE.bottom - 1, xL = -1 + 2 * left + 0.03, xR = 0.92; c.sy = (yT + yB) / 2;
+    const yT = 1 - 2 * Math.max(SAFE.top, +SAFE.heading || 0), yB = 2 * SAFE.bottom - 1, xL = -1 + 2 * left + 0.03, xR = 0.92; c.sy = (yT + yB) / 2;   // the heading rule: nothing of the subject behind the heading
     for (let it = 0; it < 12; it++) {
       aim(fitCam, c); let k = 0.2, x0 = 1e9, x1 = -1e9;
       for (const p of pts) {
@@ -513,14 +514,10 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
   function refitAssign() {
     if (!asgKeys) asgKeys = { all: assign.envelope(THREE.Vector3, 'all'), cut: assign.envelope(THREE.Vector3, 'cut'), fill: assign.envelope(THREE.Vector3, 'fill') };
     const asp = cw / ch, mean = K => { let x = 0, z = 0; for (const v of K) { x += v.x; z += v.z; } return { x: x / K.length, z: z / K.length }; };
-    if (PH) {
-      const T = TUNE.ph, mk = K => { const m = mean(K); return recentre(fitShot(Object.assign(pose(), SHOT[2], { tx: m.x, ty: 0, tz: m.z, yaw: TUNE.asgYaw, dist: 80, fov: T.execFov }), K, 0), K); };
-      base[2] = mk(asgKeys.cut); base2B = mk(asgKeys.fill);
-      return;
-    }
     let best = null;
-    for (const yaw of asp < 0.95 ? [TUNE.asgYaw - 1.4, TUNE.asgYaw] : [TUNE.asgYaw]) {
-      const m = mean(asgKeys.all), c = fitShot(Object.assign(pose(), SHOT[2], { tx: m.x, ty: 0, tz: m.z, yaw, dist: 150 }), asgKeys.all, asp < 0.95 ? 0 : SAFE.left);
+    const tall = asp < 0.95 || PH;   // tall hosts and phones: one wide shot, looking along the line-up so it runs up the screen when that is bigger
+    for (const yaw of tall ? [TUNE.asgYaw - 1.4, TUNE.asgYaw] : [TUNE.asgYaw]) {
+      const m = mean(asgKeys.all), c = fitShot(Object.assign(pose(), SHOT[2], { tx: m.x, ty: 0, tz: m.z, yaw, dist: 150 }), asgKeys.all, tall ? 0 : SAFE.left);
       if (!best || c.dist < best.dist * 0.97) best = c;
     }
     base[2] = best;
@@ -566,8 +563,8 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
       o.yaw += Math.sin(clockT * 0.71) * 0.006 + Math.sin(clockT * 1.93 + 1) * 0.003;   // a little handheld life
       o.pitch += Math.sin(clockT * 1.13 + 2) * 0.004 + Math.sin(clockT * 2.7) * 0.0015;
       o.ty += Math.sin(clockT * 0.9) * 0.05;
-    } else if (m === 2 && PH) {
-      // phones: pan A -> B -> A, eased, holding at each end (the three machines do not read together in a 390 px wide box)
+    } else if (m === 2 && PH && ASG_PAN) {
+      // (legacy fleet view, not used by Orchestration now) phones: pan A -> B -> A, eased, holding at each end (the three machines do not read together in a 390 px wide box)
       const T = TUNE.ph, per = 2 * (T.hold + T.move), u = panT % per; let p = 0;
       if (u >= T.hold && u < T.hold + T.move) p = (u - T.hold) / T.move; else if (u >= T.hold + T.move && u < 2 * T.hold + T.move) p = 1; else if (u >= 2 * T.hold + T.move) p = 1 - (u - 2 * T.hold - T.move) / T.move;
       p = p * p * (3 - 2 * p); const B = base2B;
@@ -783,7 +780,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     }
 
     // Orchestration: poses, work lines, rings, tags (after the live shadow boxes above, so its own replace them)
-    assign.update(dt, clockT, wE, mode, !!fl, SAFE.top, SAFE.bottom, SAFE.left);
+    assign.update(dt, clockT, wE, mode, !!fl, Math.max(SAFE.top, +SAFE.heading || 0), SAFE.bottom, SAFE.left);
 
     // plan graphics: the sequence's own lines, stream and machines (sol-plan.js; it runs while any of the plan's weight is on, one more frame to hide)
     if (wP > 0.004 || planOn) { planOn = wP > 0.004; plan.apply(wP, clamp01((wP - 0.5) / 0.4)); }

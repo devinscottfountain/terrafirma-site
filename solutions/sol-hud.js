@@ -296,43 +296,68 @@ export function createAssignHud(host, pal, { phone = false, prMax = 2 } = {}) {
   const g = cv.getContext('2d');
   const sans = getComputedStyle(host).fontFamily || 'system-ui, sans-serif';
   let W = 1, H = 1, pr = 1, blank = true, blank0 = true;
-  const NB = 12, bx = new Float32Array(NB * 4), widths = new Map(), order = [0, 1, 2, 3, 4], PLATE = 'rgba(11,15,20,0.62)';
-  const fsz = phone ? 12 : 11.5, FONT = '600 ' + fsz + 'px ' + sans;
+  const NB = 14, bx = new Float32Array(NB * 4), widths = new Map(), order = [0, 1, 2, 3, 4], PLATE = 'rgba(8,11,15,0.82)', GAP = 16;
+  // assigned tags: the machine name (13 px) over the task label in the task colour (12 px) on a dark plate; idle tags: one small dim line
+  const f1 = phone ? 12.5 : 13, f2 = phone ? 11.5 : 12, f0 = phone ? 11 : 11.5;
+  const FONT1 = '600 ' + f1 + 'px ' + sans, FONT2 = '500 ' + f2 + 'px ' + sans, FONT0 = '600 ' + f0 + 'px ' + sans;
+  const CX = new Float32Array(8), CY = new Float32Array(8);
   function resize(w, h, dpr) {
     const p = Math.min(prMax, dpr || 1); if (w === W && h === H && p === pr && !blank0) return;
     blank0 = false; W = w; H = h; pr = p;
     cv.width = Math.max(1, Math.round(w * pr)); cv.height = Math.max(1, Math.round(h * pr)); blank = false;
   }
   function clear() { if (blank) return; g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height); blank = true; }
-  function width(text) { let w = widths.get(text); if (w === undefined) { g.font = FONT; w = g.measureText(text).width; widths.set(text, w); } return w; }
+  function width(font, text) { const key = font + '|' + text; let w = widths.get(key); if (w === undefined) { g.font = font; w = g.measureText(text).width; widths.set(key, w); } return w; }
   function draw(S) {
     if (S.w < 0.01) { clear(); return; }
     blank = false; g.setTransform(pr, 0, 0, pr, 0, 0); g.clearRect(0, 0, W, H);
-    const tags = S.tags, n = tags.length, minY = S.safeTop * H + fsz + 6, maxY = (1 - S.safeBottom) * H - 8, minX = (S.safeLeft || 0) * W + 10;
+    const tags = S.tags, n = tags.length, minY = S.safeTop * H + 6, maxY = (1 - S.safeBottom) * H - 6, minX = (S.safeLeft || 0) * W + 8;
     let nb = 0;
-    for (let i = 0; i < n; i++) { const b = tags[i].box; bx[nb * 4] = b[0]; bx[nb * 4 + 1] = b[1]; bx[nb * 4 + 2] = b[2]; bx[nb * 4 + 3] = b[3]; nb++; }   // machines first: labels keep off them
+    for (let i = 0; i < n; i++) { const b = tags[i].box; bx[nb * 4] = b[0]; bx[nb * 4 + 1] = b[1]; bx[nb * 4 + 2] = b[2]; bx[nb * 4 + 3] = b[3]; nb++; }   // machines first: plates keep off them
+    const nMach = nb;
     // the focused tag is laid out first so it keeps its place, then the rest in order
     let o0 = 0; for (let i = 0; i < n; i++) if (tags[i].hl) { order[0] = i; o0 = 1; break; }
     for (let i = 0; i < n; i++) if (!(o0 && order[0] === i)) order[o0++] = i;
     g.textBaseline = 'alphabetic'; g.textAlign = 'left';
     for (let oi = 0; oi < n; oi++) {
-      const T = tags[order[oi]]; if (T.a < 0.01) continue;
-      const x = T.p[0], y = T.p[1], tw = width(T.text) + 20, th = fsz + 10, flip = x + 18 + tw > W - 12;
-      let lx = flip ? x - 18 : x + 18, ly = y - 34, dir = -1; if (ly - th < minY) { ly = y + 30; dir = 1; }
-      let bxl = flip ? lx - tw : lx; if (bxl < minX) { bxl = minX; lx = bxl; }
-      for (let step = 0; step < 40; step++) {
-        let hit = false;
-        for (let q = 0; q < nb && !hit; q++) hit = bxl < bx[q * 4 + 2] + 4 && bxl + tw > bx[q * 4] - 4 && ly - th + 4 < bx[q * 4 + 3] && ly + 4 > bx[q * 4 + 1];
-        if (!hit && ly <= maxY && ly - th >= minY - 4) break;
-        ly += dir * (th + 4) * 0.5; if (ly - th < minY) { ly = y + 30; dir = 1; } else if (ly > maxY + 24) { ly = y - 34; dir = -1; }
+      const T = tags[order[oi]], R = T.rect; R[0] = R[1] = R[2] = R[3] = 0; if (T.a < 0.01) continue;
+      const x = T.p[0], y = T.p[1], two = T.on && T.label, tw = (two ? Math.max(width(FONT1, T.name), width(FONT2, T.label)) : width(FONT0, T.name)) + 20, th = two ? f1 + f2 + 18 : f0 + 10;
+      // candidates: above right, below right, above left, below left, then a row farther out
+      const up = -(th + 20), dn = 20, up2 = up - th - GAP, dn2 = dn + th + GAP;
+      CX[0] = 16; CY[0] = up; CX[1] = 16; CY[1] = dn; CX[2] = -16 - tw; CY[2] = up; CX[3] = -16 - tw; CY[3] = dn; CX[4] = 16; CY[4] = up2; CX[5] = 16; CY[5] = dn2; CX[6] = -16 - tw; CY[6] = up2; CX[7] = -16 - tw; CY[7] = dn2;
+      let pick = -1, bestC = 1e9, bq = 0;
+      for (let q = 0; q < 8; q++) {
+        const px = Math.max(minX, Math.min(W - 10 - tw, x + CX[q])), py = y + CY[q];
+        let cost = 0;
+        if (py < minY) cost += (minY - py) * 4; if (py + th > maxY) cost += (py + th - maxY) * 4;
+        for (let b = 0; b < nb; b++) {
+          const gap = b < nMach ? 4 : GAP;
+          const ox = Math.min(px + tw + gap, bx[b * 4 + 2]) - Math.max(px - gap, bx[b * 4]), oy = Math.min(py + th + gap, bx[b * 4 + 3]) - Math.max(py - gap, bx[b * 4 + 1]);
+          if (ox > 0 && oy > 0) cost += Math.min(ox, oy) * 3 + 20;
+        }
+        cost += q * 0.5;
+        if (cost < bestC) { bestC = cost; pick = q; bq = py; if (cost < 1) break; }
       }
-      if (nb < NB) { bx[nb * 4] = bxl; bx[nb * 4 + 1] = ly - th + 4; bx[nb * 4 + 2] = bxl + tw; bx[nb * 4 + 3] = ly + 4; nb++; }
-      const k = S.w * T.a * (T.on ? 0.97 : 0.6) * T.dim, style = T.on ? T.css : pal.accent;
-      g.globalAlpha = k * 0.6; g.strokeStyle = style; g.lineWidth = 1; g.beginPath(); g.moveTo(x, y); g.lineTo(flip ? bxl + tw : bxl, ly - th / 2 + 2); g.stroke();
-      g.globalAlpha = k; g.fillStyle = style; g.beginPath(); g.arc(x, y, T.hl ? 3.5 : 2.75, 0, Math.PI * 2); g.fill();
-      g.globalAlpha = k * 0.95; g.fillStyle = PLATE; g.fillRect(bxl, ly - th + 4, tw, th);
-      g.globalAlpha = k * (T.hl ? 1 : 0.9); g.strokeStyle = style; g.lineWidth = T.hl ? 1.5 : 1; g.strokeRect(bxl + 0.5, ly - th + 4.5, tw - 1, th - 1);
-      g.globalAlpha = k; g.fillStyle = style; g.font = FONT; g.fillText(T.text, bxl + 10, ly - 1);
+      const px = Math.max(minX, Math.min(W - 10 - tw, x + CX[pick])), py = bq;
+      if (nb < NB) { bx[nb * 4] = px; bx[nb * 4 + 1] = py; bx[nb * 4 + 2] = px + tw; bx[nb * 4 + 3] = py + th; nb++; }
+      R[0] = px; R[1] = py; R[2] = px + tw; R[3] = py + th;
+      const k = S.w * T.a * (T.on ? 1 : 0.6) * T.dim, style = T.on ? T.css : pal.accent;
+      // leader from the anchor to the plate's nearest edge, then the one to the work area
+      const ex = Math.max(px, Math.min(px + tw, x)), ey = y < py ? py : y > py + th ? py + th : (py + th / 2);
+      g.globalAlpha = k * 0.7; g.strokeStyle = style; g.lineWidth = 1; g.beginPath(); g.moveTo(x, y); g.lineTo(ex, ey); g.stroke();
+      g.globalAlpha = k; g.fillStyle = style; g.beginPath(); g.arc(x, y, T.hl ? 3.8 : 3, 0, Math.PI * 2); g.fill();
+      if (T.wa) {
+        const wx = T.wp[0], wy = T.wp[1], sx = Math.max(px, Math.min(px + tw, wx)), sy = wy < py ? py : wy > py + th ? py + th : py + th / 2;
+        g.globalAlpha = k * (T.hl ? 0.9 : 0.6); g.lineWidth = T.hl ? 1.6 : 1.2; g.beginPath(); g.moveTo(sx, sy); g.lineTo(wx, wy); g.stroke();
+        g.globalAlpha = k * 0.9; g.beginPath(); g.arc(wx, wy, 3, 0, Math.PI * 2); g.fill();
+      }
+      g.globalAlpha = k * 0.96; g.fillStyle = PLATE; g.fillRect(px, py, tw, th);
+      g.globalAlpha = k * (T.hl ? 1 : 0.9); g.strokeStyle = style; g.lineWidth = T.hl ? 1.8 : 1.2; g.strokeRect(px + 0.5, py + 0.5, tw - 1, th - 1);
+      g.globalAlpha = k;
+      if (two) {
+        g.fillStyle = '#f4efe6'; g.font = FONT1; g.fillText(T.name, px + 10, py + f1 + 5);
+        g.fillStyle = style; g.font = FONT2; g.fillText(T.label, px + 10, py + f1 + f2 + 10);
+      } else { g.fillStyle = style; g.font = FONT0; g.fillText(T.name, px + 10, py + f0 + 4); }
     }
     g.globalAlpha = 1;
   }

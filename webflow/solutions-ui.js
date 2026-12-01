@@ -189,7 +189,8 @@ function initSolutionsUI(root, gsap) {
   function taskLabel(r) { return r.nameEl ? r.nameEl.textContent.replace(/^\s+|\s+$/g, '') : r.key; }
   function assignNow(r) {
     r.color = readColor(r);
-    fire('tf:solutions-assign', { key: r.key, label: taskLabel(r), color: r.color });
+    // from/to: the bar's window as fractions of the schedule (0 to 1); the scene works the machine only inside it
+    fire('tf:solutions-assign', { key: r.key, label: taskLabel(r), color: r.color, from: (r.start - 1) / N, to: r.end / N });
     r.el.setAttribute('data-assigned', '');
     r.el.style.setProperty('--sol-c', r.color);
     setChip(r, true);
