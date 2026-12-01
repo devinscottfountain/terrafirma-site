@@ -41,19 +41,27 @@ function preprocess(src) {
   }
   preprocess.defs = defs; return out.join('\n');
 }
-// top-level function table: { name -> [startLine, endLine] } by brace depth (strips // and /* */ first so braces in comments do not count)
+// top-level function table: { name -> [{ name, a, b, text }] }: start line, end line and the exact source of each definition, found by scanning for `type name(args) {` at brace
+// depth 0 (strips // and /* */ first so braces in comments do not count). One-line functions (`float fb(vec2 p){ ... }`) and several definitions on a line are found too.
 function fns(src) {
-  const lines = src.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, '')).split('\n').map(l => l.replace(/\/\/.*$/, ''));
-  const out = new Map(); let depth = 0, cur = null;
-  lines.forEach((l, i) => {
-    if (depth === 0) { const m = /^\s*(?:(?:highp|mediump|lowp|const|in|out|inout)\s+)*\w+\s+(\w+)\s*\([^;]*$/.exec(l) || /^\s*(?:\w+\s+)(\w+)\s*\([^;]*\)\s*\{?\s*$/.exec(l); if (m && !/^\s*(if|for|while|return|else)\b/.test(l)) cur = { name: m[1], a: i, b: i }; }
-    for (const c of l) { if (c === '{') depth++; else if (c === '}') { depth--; if (depth === 0 && cur) { cur.b = i; out.set(cur.name, [...(out.get(cur.name) || []), cur]); cur = null; } } }
-  });
+  const lines = src.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, '')).split('\n').map(l => l.replace(/\/\/.*$/, '')), all = lines.join('\n');
+  const lineOf = new Uint32Array(all.length + 1); for (let i = 0, n = 0; i <= all.length; i++) { lineOf[i] = n; if (all[i] === '\n') n++; }
+  const out = new Map(), re = /(?:^|[;}\s])(?:(?:highp|mediump|lowp|const|in|out|inout)\s+)*\w+\s+(\w+)\s*\(([^()]*)\)\s*\{/g;
+  let i = 0, depth = 0;
+  while (i < all.length) {
+    // skip to the next depth-0 position where a definition could start
+    re.lastIndex = i; const m = re.exec(all); if (!m) break;
+    // depth at m.index: count braces from i (i is always at depth 0 here)
+    const open = m.index + m[0].length - 1; let d = 1, j = open + 1; while (j < all.length && d > 0) { if (all[j] === '{') d++; else if (all[j] === '}') d--; j++; }
+    if (/^(if|for|while|switch|return|else)$/.test(m[1])) { i = open + 1; continue; }
+    const start = m.index + (/^[;}\s]/.test(m[0]) ? 1 : 0), name = m[1];
+    out.set(name, [...(out.get(name) || []), { name, a: lineOf[start], b: lineOf[j - 1], text: all.slice(start, j) }]); i = j;
+  }
   return { lines, fns: out };
 }
 function reach(src) {
   const { lines, fns: F } = fns(src), seen = new Set(), keep = new Set(), todo = ['main'];
-  const body = d => lines.slice(d.a, d.b + 1).join('\n');
+  const body = d => d.text;
   while (todo.length) {
     const n = todo.pop(); if (seen.has(n)) continue; seen.add(n);
     for (const d of F.get(n) || []) {
@@ -66,21 +74,23 @@ function reach(src) {
   return { lines: [...keep].filter(i => lines[i].trim()).length, loops: cnt(text, /\bfor\s*\(/g), tex: cnt(text, /\btexture(2D|Cube|3D)?(Lod|Grad)?\s*\(/g) + cnt(text, /\btexelFetch\s*\(/g), ifs: cnt(text, /\bif\s*\(/g), main,
     shDir: cnt(main, /\bgetShadow\s*\(/g), shPt: cnt(main, /\bgetPointShadow\s*\(/g), cmp: cnt(text, /\btexture2DCompare\s*\(/g), pts: cnt(main, /pointLight\s*=\s*pointLights/g) || cnt(main, /pointLights\[/g) };
 }
-// expanded size, as an unrolling compiler sees it: statements and texture fetches with every constant-bound loop multiplied out and every call inlined.
+// expanded size, as an unrolling compiler sees it: operations (arithmetic operators and builtin calls) and texture fetches with every constant-bound loop multiplied out and every call inlined.
 // (Plain line counts miss the loops: a 64-tap texelFetch loop is 2 lines.) Loop bounds: literal ints or an object-like #define; others count once.
 function expanded(src, defs) {
-  const { lines, fns: F } = fns(src), text = d => lines.slice(d.a, d.b + 1).join('\n'), memo = new Map(), stack = new Set();
+  const { lines, fns: F } = fns(src), text = d => d.text, memo = new Map(), stack = new Set();
   const iters = h => { // header text of for(...)
     const m = /int\s+\w+\s*=\s*(-?\w+)\s*;\s*\w+\s*(<=|<|>=|>)\s*(-?\w+)\s*;/.exec(h); if (!m) return 1;
     const v = x => (/^-?\d+$/.test(x) ? +x : defs.has(x) && /^-?\d+$/.test(defs.get(x)) ? +defs.get(x) : NaN), a = v(m[1]), b = v(m[3]);
     return Number.isFinite(a) && Number.isFinite(b) ? Math.max(1, m[2] === '<' ? b - a : m[2] === '<=' ? b - a + 1 : 1) : 1;
   };
   const match = (t, i, o, c) => { let d = 0; for (; i < t.length; i++) { if (t[i] === o) d++; else if (t[i] === c && --d === 0) return i; } return t.length - 1; };
+  // an operation: an arithmetic operator or a call to a builtin / constructor (user functions are inlined by the loop below). A hash is ~10 of these, a statement count calls it 1
+  const ops = seg => (seg.match(/[+\-*\/]/g) || []).length + [...seg.matchAll(/\b([A-Za-z_]\w*)\s*\(/g)].filter(m => !F.has(m[1]) && !/^(if|for|while|return)$/.test(m[1])).length;
   function block(t) {
     let stm = 0, tex = 0, loops = 0, i = 0, maxIt = 1; const re = /\bfor\s*\(/g;
     while (true) {
       re.lastIndex = i; const m = re.exec(t), seg = t.slice(i, m ? m.index : t.length);
-      stm += (seg.match(/;/g) || []).length; tex += (seg.match(/\btexture(2D|Cube|3D)?(Lod|Grad)?\s*\(|\btexelFetch\s*\(/g) || []).length;
+      stm += ops(seg); tex += (seg.match(/\btexture(2D|Cube|3D)?(Lod|Grad)?\s*\(|\btexelFetch\s*\(/g) || []).length;
       for (const c of seg.matchAll(/\b([A-Za-z_]\w*)\s*\(/g)) if (F.has(c[1]) && !stack.has(c[1])) { const k = fnCost(c[1]); stm += k.stm; tex += k.tex; loops += k.loops; maxIt = Math.max(maxIt, k.maxIt); }
       if (!m) break;
       const h0 = m.index + m[0].length - 1, h1 = match(t, h0, '(', ')'), n = iters(t.slice(h0, h1 + 1)); let b0 = h1 + 1; while (/\s/.test(t[b0])) b0++;
@@ -94,7 +104,7 @@ function expanded(src, defs) {
     for (const d of F.get(name) || []) { const b = block(text(d).replace(/^[^{]*\{/, '').replace(/\}\s*$/, '')); r = { stm: r.stm + b.stm, tex: r.tex + b.tex, loops: r.loops + b.loops, maxIt: Math.max(r.maxIt, b.maxIt) }; }
     stack.delete(name); memo.set(name, r); return r;
   }
-  return fnCost('main');
+  return Object.assign(fnCost('main'), { memo });
 }
 const rows = raw.map((p, i) => {
   const pf = preprocess(p.f), fd = preprocess.defs, pv = preprocess(p.v), F = reach(pf), V = reach(pv), fullF = p.f.split('\n').length, X = expanded(pf, fd), XV = expanded(pv, preprocess.defs);
@@ -105,6 +115,8 @@ const rows = raw.map((p, i) => {
   return { i, name: sname || stype, type: stype, key: p.key.replace(/\s+/g, ' '), cost, xs: X.stm, xt: X.tex, xl: X.loops, xi: X.maxIt, xv: XV.stm, fReach: F.lines, fFull: fullF, vReach: V.lines, loops: F.loops + V.loops, tex: nTex, cmp: F.cmp, shDir: F.shDir, shPt: F.shPt, ifs: F.ifs, shadow: soft ? 'PCF_SOFT' : pcf ? 'PCF' : /#define SHADOWMAP_TYPE_BASIC/.test(p.f) ? 'BASIC' : '', defs: defs.join(' '), f: p.f, v: p.v };
 });
 rows.sort((a, b) => b.cost - a.cost);
+if (process.env.FNS) { // FNS=<name substring>: per function expanded ops of the costliest matching program (callees inlined), to see what a program is made of
+  for (const r of rows.filter(x => x.name.includes(process.env.FNS)).slice(0, +process.env.FNSN || 1)) { const pf = preprocess(r.f), X = expanded(pf, preprocess.defs); console.log('FNS', r.name, 'main ops', X.stm); [...X.memo].sort((a, b) => b[1].stm - a[1].stm).slice(0, 14).forEach(([n, v]) => console.log('  ', n.padEnd(14), 'ops', String(v.stm).padStart(6), 'tex', v.tex, 'loops', v.loops)); } }
 if (process.env.OUT) { fs.mkdirSync('test/out/glsl', { recursive: true }); rows.forEach((x, k) => { fs.writeFileSync(`test/out/glsl/${String(k + 1).padStart(3, '0')}.frag`, x.f); fs.writeFileSync(`test/out/glsl/${String(k + 1).padStart(3, '0')}.vert`, x.v); }); fs.writeFileSync('test/out/glsl-rank.json', JSON.stringify(rows.map(({ f, v, ...r }) => r), null, 1)); }
 console.log('programs', rows.length, ' (reach = lines the compiler keeps; full = lines in the source; shDir/shPt = shadow lookups called from main; cmp = shadow-compare taps kept)');
 rows.forEach((x, k) => console.log(String(k + 1).padStart(3), 'cost', String(x.cost).padStart(5), 'frag-stm', String(x.xs).padStart(5), 'tex', String(x.xt).padStart(4), 'vert-stm', String(x.xv).padStart(4), 'loops', String(x.xl).padStart(2), 'maxIter', String(x.xi).padStart(2), 'lines', String(x.fReach).padStart(4) + '/' + String(x.fFull).padEnd(4), 'cmp', String(x.cmp).padStart(2), 'shD/P', x.shDir + '/' + x.shPt, 'if', String(x.ifs).padStart(3), x.shadow.padEnd(8), '|', x.type, x.name, '|', x.defs.slice(0, 90)));

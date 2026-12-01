@@ -310,7 +310,7 @@ void main(){
 // ---------------------------------------------------------------------------------------------
 // files: { earth, earthSpec, earthNorm, earthLights, clouds, moon, moonNorm, mars, marsNorm } -> urls. A missing key keeps the 1x1 fallback.
 // Earth maps load at once; Moon and Mars wait for loadDeferred() (film.js calls it when the camera is leaving Earth).
-export function createPlanets({ THREE, scene, renderer, toSun, EARTH, MOON, MARS, files }) {
+export function createPlanets({ THREE, scene, renderer, toSun, EARTH, MOON, MARS, files, nz = null }) {
   const R_EARTH = 10, R_MOON = 2.7, R_MARS = 6;
   const anis = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const pending = [], deferredJobs = { moon: [], mars: [] }, deferredP = {};
@@ -455,7 +455,7 @@ export function createPlanets({ THREE, scene, renderer, toSun, EARTH, MOON, MARS
   }
   // ---------- cine: Mars air (entry veil + colony sky dome with the Jezero far ground), driven by main.js through entry(e, ctx) ----------
   let air = null;
-  air = createMarsAir({ THREE }); scene.add(air.dome, air.veil);
+  air = createMarsAir({ THREE, nz }); scene.add(air.dome, air.veil);
   const entry = air ? (e, ctx) => air.entry(e, ctx) : undefined;
   return { earth, moon, mars, clouds, earthAtmo, marsAtmo, phobos, air, entry, entryRoots: air ? air.roots : undefined,
     ready: Promise.all(pending), loadDeferred, update };
