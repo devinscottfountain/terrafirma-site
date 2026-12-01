@@ -1,5 +1,5 @@
 /* Solutions UI: Planning controls and the Orchestration Gantt sequence.
-   Paste into the Home inline script, then call: initSolutionsUI(document.querySelector('#solutions'), gsap).
+   Lives in the HTML embed at the end of the Solutions section in Webflow (the Home footer code block is at its 50,000 character limit).
    ES5, no imports. Reads window.tfSolutions, talks to the scene only through window events (docs/solutions-tabs-v2.md).
    Returns { destroy() }. Note: tf:solutions-run reuses one event object and one detail object (read detail.p synchronously). */
 function initSolutionsUI(root, gsap) {
@@ -35,7 +35,7 @@ function initSolutionsUI(root, gsap) {
   var timers = {};
 
   function readMode() {
-    var t = q('[data-tab][aria-selected="true"], [data-tab].w--current');
+    var t = q('[data-tab][aria-expanded="true"], [data-tab][aria-selected="true"]');   // the open card (Webflow), or a selected tab (test page)
     return (t && t.getAttribute('data-tab')) || 'execution';
   }
   // hidden attribute plus a short opacity fade (CSS owns the transition, none under reduced motion)
