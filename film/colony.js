@@ -5,26 +5,30 @@
 import { createMarsEnv, createHabitatAssets, colonyLayout } from './habitat.js';
 import { createColonyLife } from './machines.js';
 import { easeOut, sstep, snapShadow } from './util.js';
-import { JEZ_GROUND_GLSL } from './sky.js';
+import { jezGroundGlsl } from './sky.js';
 import { loadTex } from '../kit/bitmap.js';
-import { FFCHEAP, PAR_OK } from '../env.js';
 
 export const COL = { x: 0, y: -6000, z: 0 };   // far below the solar system, inside its own sky dome
 export const ARRIVE = 0.1, ROCK_SITES = { land: [[55, -150], [15, -168]], build: [-25, -100] };
 
-// cheap value noise + fbm for the terrain and sky shaders
-const NOISE = `
-float h3(vec3 p){p=fract(p*0.3183099+.1);p*=17.0;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
+// cheap value noise + fbm for the terrain and sky shaders. H3 alone is the sky's (star hash); the terrain also gets FBM.
+// FBM_TEX: the no parallel compile path (nz = the baked noise texture, film/noisetex.js) swaps the fbm octave loops for one texture read each. The HLSL compiler unrolls
+// a loop, and the terrain program holds 5 fbm calls plus fbmBL, 30 octaves of 8 hashes. The z of every call is a constant, so z becomes an offset into the same 2D tile.
+const H3 = `
+float h3(vec3 p){p=fract(p*0.3183099+.1);p*=17.0;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}`;
+const FBM_LOOP = `
 float n3(vec3 x){vec3 i=floor(x);vec3 f=fract(x);f=f*f*(3.0-2.0*f);
 return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),
 mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z);}
 float fbm(vec3 p){float v=0.,a=.5;for(int i=0;i<5;i++){v+=a*n3(p);p*=2.03;a*=.5;}return v;}`;
+const FBM_TEX = `
+vec2 zOff(float z){ return z * vec2(7.31, 3.17); }
+float fbm(vec3 p){ return nzFbm(p.xy + zOff(p.z), 0.); }`;
 
 // env: { THREE, renderer, scene, cam, planets, sunLight, ambient, hemi, files: { dtm, dtmN, hiBump, ctxBump }, HIGH, lateRockets(rockets), lodPath() -> [Vector3] }
-export function createColony({ THREE, renderer, scene, cam, planets, sunLight, ambient, hemi, files, HIGH, lateRockets, lodPath }) {
+export function createColony({ THREE, renderer, scene, cam, planets, sunLight, ambient, hemi, files, HIGH, lateRockets, lodPath, nz = null }) {
 const COLV = new THREE.Vector3(COL.x, COL.y, COL.z); // COL (module level) is plain numbers, COLV the Vector3
-// ?ffcheap=2, no parallel compile only: 4 noise octaves in place of 5 in the terrain and the sky dome (the fifth adds 1/32 of the amplitude: a little fine regolith grain). Same program count, a shorter unrolled body.
-const OCT = FFCHEAP >= 2 && !(PAR_OK && renderer.extensions.has('KHR_parallel_shader_compile')) ? 4 : 5, NZ = OCT === 5 ? NOISE : NOISE.replace('for(int i=0;i<5;i++)', 'for(int i=0;i<4;i++)');
+const NZ = H3 + (nz ? '' : FBM_LOOP); // nz: the baked noise texture, no parallel compile path only (see FBM_TEX, which follows jezGroundGlsl: that one declares the sampler)
 const DN = files.dtmN || 512; // DTM texels per half side (512 high, 256 low): baked into the terrain program, one per tier
 const colony = new THREE.Group(); colony.position.copy(COLV); colony.visible = false; scene.add(colony);
 // sun shadow: orthographic box fitted around the colony (radius ~350 plus the solar farm). The map is wider than tall because a low sun
@@ -112,7 +116,7 @@ const JF = 'const float JF0=3300., JF1=4400.;\n';
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 });
   mat.customProgramCacheKey = () => 'jezeroTerrain';
   mat.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, terrU);
+    Object.assign(sh.uniforms, terrU); if (nz) sh.uniforms.tNz = { value: nz };
     Object.assign(sh.uniforms, { uJSun: air.uSun, uJK: air.uK, uJAmb: air.uAmb, uJOrigin: air.uOrigin });
     sh.vertexShader = JF + TERR_GL + '\nvarying vec3 vTP; varying vec3 vTN;\n' + sh.vertexShader
       .replace('#include <beginnormal_vertex>', `vec3 objectNormal; { vec2 p=position.xz; float e=8.;
@@ -121,13 +125,13 @@ const JF = 'const float JF0=3300., JF1=4400.;\n';
           vec3 objectTangent = vec3( tangent.xyz );
         #endif`)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.y+=terrH(position.xz)-dot(position.xz,position.xz)/(2.*3389500.); vTP=transformed;'); // curvature: the dome ground is the planet sphere
-    sh.fragmentShader = JF + TERR_GL + '\nvarying vec3 vTP; varying vec3 vTN;\nuniform vec3 uJSun, uJOrigin; uniform float uJK, uJAmb;\n' + NZ + JEZ_GROUND_GLSL + `
+    sh.fragmentShader = JF + TERR_GL + '\nvarying vec3 vTP; varying vec3 vTN;\nuniform vec3 uJSun, uJOrigin; uniform float uJK, uJAmb;\n' + NZ + jezGroundGlsl(!!nz) + (nz ? FBM_TEX : '') + `
       // greyscale orbital images -> height for shading only
       float bumpL(vec2 p){ float a=uOn.y*(1.-smoothstep(640.,790.,max(abs(p.x),abs(p.y)))), b=uOn.z*(1.-smoothstep(5000.,5900.,max(abs(p.x),abs(p.y))));
         float hb=texture2D(tCtx,vec2(p.x/12000.+.5,.5-p.y/12000.)).r, ha=texture2D(tHi,vec2(p.x/1600.+.5,.5-p.y/1600.)).r;
         return mix(.5,mix(hb,ha,a),max(a,b)); }
       // fbm with each octave faded to its mean once it nears a pixel (fw = base-octave cycles per pixel): no far shimmer
-      float fbmBL(vec3 p, float fw){ float v=0.,a=.5; for(int i=0;i<${OCT};i++){ float k=1.-smoothstep(.3,.6,fw); v+=a*(k>0.? mix(.5,n3(p),k) : .5); p*=2.03; fw*=2.03; a*=.5; } return v; }
+      ${nz ? `float fbmBL(vec3 p, float fw){ return mix(.484, nzFbm(p.xy + zOff(p.z), fw), 1.-smoothstep(.3,.6,fw)); }` : `float fbmBL(vec3 p, float fw){ float v=0.,a=.5; for(int i=0;i<5;i++){ float k=1.-smoothstep(.3,.6,fw); v+=a*(k>0.? mix(.5,n3(p),k) : .5); p*=2.03; fw*=2.03; a*=.5; } return v; }`}
       vec3 tA; float tR;
     ` + sh.fragmentShader
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -172,7 +176,7 @@ const skyU = { sunDir: { value: new THREE.Vector3() }, night: { value: 0 } };
 const colSky = new THREE.Mesh(new THREE.SphereGeometry(7000, 48, 24), new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false, uniforms: skyU,
   vertexShader: `varying vec3 vD; void main(){ vD=normalize(position); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-  fragmentShader: `uniform vec3 sunDir; uniform float night; varying vec3 vD; ${NZ}
+  fragmentShader: `uniform vec3 sunDir; uniform float night; varying vec3 vD; ${H3}
   void main(){ float e=clamp(vD.y,0.,1.), sd=max(dot(vD,sunDir),0.);
     vec3 dayC=mix(vec3(0.78,0.54,0.36),vec3(0.36,0.22,0.15),pow(e,0.6));
     vec3 duskC=mix(vec3(0.2,0.14,0.13),vec3(0.015,0.015,0.03),pow(e,0.45));

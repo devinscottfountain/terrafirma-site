@@ -11,6 +11,7 @@ import { sunAt } from './austin.js';
 import { snapShadow } from './util.js';
 import { loadTex } from '../kit/bitmap.js';
 import { createYard, NW, TOWERS } from './yard.js';
+import { NZ_GLSL } from './noisetex.js';
 export const AUSTIN = { lat: 30.250453, lon: -97.719913 }; // a real 2019 dirt site by Lady Bird Lake, East Austin
 // the lot's long axis runs 17 deg south of east, so the local frame is turned to it; the photo stays north-up
 export const SITE_ROT = 17 * Math.PI / 180;
@@ -22,12 +23,15 @@ const CX = 180, CZ = 140, SLOT = 164 / 11, D = 4; // block grid, house slot widt
 const hwX = k => (((k % 4) + 4) % 4 === 0 ? 11 : 6.5), hwZ = m => (((m % 5) + 5) % 5 === 0 ? 11 : 6.5); // street half widths; every 4th/5th is an arterial
 
 // shared GLSL: hash, layout and noise (mirrors the JS above)
-const GL = /* glsl */ `
+// tex: the baked noise texture (film/noisetex.js) replaces the 4 octave fb loop, no parallel compile path only. fb is called 7 times in the ground program
+// and the HLSL compiler unrolls each into 4 value noises of 4 hashes. Without tex this is the original source.
+const GL = tex => /* glsl */ `
 float Hh(float n){ float a=mod(n,1009.); return mod(a*a*7.+a*31.+13.,1009.)/1009.; }
 float hwX(float k){ return mod(k,4.)==0.?11.:6.5; } float hwZ(float m){ return mod(m,5.)==0.?11.:6.5; }
 float h21(vec2 p){ p=fract(p*vec2(443.897,441.423)); p+=dot(p,p.yx+19.19); return fract((p.x+p.y)*p.x); }
 float vn(vec2 x){ vec2 i=floor(x),f=fract(x); f=f*f*(3.-2.*f); return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y); }
-float fb(vec2 p){ float v=0.,a=.5; for(int i=0;i<4;i++){ v+=a*vn(p); p*=2.03; a*=.5; } return v; }
+${tex ? `${NZ_GLSL}
+float fb(vec2 p){ return nzFb(p); }` : `float fb(vec2 p){ float v=0.,a=.5; for(int i=0;i<4;i++){ v+=a*vn(p); p*=2.03; a*=.5; } return v; }`}
 float sdBox(vec2 p, vec2 c, vec2 h){ vec2 q=abs(p-c)-h; return length(max(q,0.))+min(max(q.x,q.y),0.); }
 float cov(float d, float w){ return clamp(0.5-d/max(w,1e-3),0.,1.); }   // anti-aliased coverage of a signed distance
 vec4 cubicW(float v){ float v2=v*v, v3=v2*v; return vec4(1.-3.*v+3.*v2-v3, 4.-6.*v2+3.*v3, 1.+3.*v+3.*v2-3.*v3, v3)/6.; }
@@ -77,13 +81,14 @@ const BUMP = k => /* glsl */ `{
     normal=normalize(normal+(viewMatrix*vec4(-gx,0.,-gz,0.)).xyz*${k}*fade);
   } }`;
 
-export function createSite({ THREE, scene, renderer, sunLight, hemi, ORIGIN, earthU, ortho = {} }) {
-  const LH = ortho.lotHalf || 200, OGL = ORTHO(LH); // lot crop size is fixed per tier, so this is one program per tier
+export function createSite({ THREE, scene, renderer, sunLight, hemi, ORIGIN, earthU, ortho = {}, nz = null }) {
+  const GLS = GL(!!nz), LH = ortho.lotHalf || 200, OGL = ORTHO(LH); // lot crop size is fixed per tier, so this is one program per tier
   const group = new THREE.Group(); group.position.copy(ORIGIN); group.visible = false; scene.add(group);
   const U = { uG: { value: 0 }, uNight: { value: 0 }, uT: { value: 0 }, uWork: { value: 0 }, uSunL: { value: new THREE.Vector3(0, 1, 0) },
     uOrigin: { value: ORIGIN.clone() }, tMap: earthU.tMap, tLights: earthU.tLights, uLL: { value: new THREE.Vector2(AUSTIN.lat, AUSTIN.lon) },
     uDig: { value: 0 }, uPile: { value: 0 }, uBack: { value: 0 }, uClear: { value: 0 }, uProg: { value: 0 },
     tOrtho: { value: null }, uOrthoOn: { value: 0 }, tOrthoL: { value: null }, uOrthoLOn: { value: 0 }, tOrthoB: { value: null }, uOrthoBOn: { value: 0 }, tOrthoC: { value: null }, uOrthoCOn: { value: 0 }, uRot: { value: new THREE.Vector2(Math.cos(SITE_ROT), Math.sin(SITE_ROT)) } };
+  if (nz) U.tNz = { value: nz };
   // real orthophoto: TxGIO StratMap 2019, 6 inch, Jan 2019 (public domain). Until it loads the procedural ground stands in.
   { const d = new THREE.DataTexture(new Uint8Array([90, 80, 66, 255]), 1, 1); d.needsUpdate = true; U.tOrtho.value = d; U.tOrthoL.value = d; }
   // nested photos, all north-up on the same centre: lot crop + 800 m (6 in), 8 km (StratMap 2019 resampled ~4 m), 80 km (NAIP 2022 resampled ~40 m)
@@ -105,10 +110,10 @@ export function createSite({ THREE, scene, renderer, sunLight, hemi, ORIGIN, ear
     const key = 'tfsite' + patchN++; mat.customProgramCacheKey = () => key; // each patched material needs its own program
     mat.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, U);
-      sh.vertexShader = 'uniform vec3 uOrigin; uniform float uDig,uPile,uBack; varying vec3 vLoc;\n' + GL + vHead + '\n' + sh.vertexShader;
+      sh.vertexShader = 'uniform vec3 uOrigin; uniform float uDig,uPile,uBack; varying vec3 vLoc;\n' + GLS + vHead + '\n' + sh.vertexShader;
       if (normalFn) sh.vertexShader = sh.vertexShader.replace('#include <beginnormal_vertex>', normalFn);
       sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + vBody + '\nvLoc=(modelMatrix*vec4(transformed,1.)).xyz-uOrigin;');
-      sh.fragmentShader = 'uniform float uG,uNight,uT,uWork,uClear,uProg,uOrthoOn,uOrthoLOn,uOrthoBOn,uOrthoCOn; uniform vec3 uSunL; uniform sampler2D tMap,tLights,tOrtho,tOrthoL,tOrthoB,tOrthoC; uniform vec2 uLL,uRot; varying vec3 vLoc;\n' + GL + OGL + fHead + '\n' + sh.fragmentShader
+      sh.fragmentShader = 'uniform float uG,uNight,uT,uWork,uClear,uProg,uOrthoOn,uOrthoLOn,uOrthoBOn,uOrthoCOn; uniform vec3 uSunL; uniform sampler2D tMap,tLights,tOrtho,tOrthoL,tOrthoB,tOrthoC; uniform vec2 uLL,uRot; varying vec3 vLoc;\n' + GLS + OGL + fHead + '\n' + sh.fragmentShader
         .replace('#include <color_fragment>', '#include <color_fragment>\n' + fColor)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + fRough)
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + fEmit)
@@ -255,10 +260,11 @@ export function createSite({ THREE, scene, renderer, sunLight, hemi, ORIGIN, ear
         if(!in3D){ col*=1.-.55*shd*smoothstep(0.,.2,uSunL.y); col=mix(col,roof*(.9+.2*nz2),hcov); }
         L+=vec3(1.,.7,.4)*1.6*smoothstep(1.4,.3,length(lc-porch))*step(.25,Hh(ci*7.+cj*13.+s+row*3.));
         // backyard trees, painted outside the 3D ring
+        float vTr=vn(lc*.5);   // the trees' canopy wobble: the same for all three, hoisted out of the loop
         if(!in3D) for(int k=0;k<3;k++){
           float n=ci*157.+cj*311.+row*71.+s*13.+500.+float(k);
           if(Hh(n+10.)<.6){ vec2 tc=vec2(cxs+(Hh(n+20.)-.5)*12., (row<.5?-1.:1.)*(Hh(n+30.)*45.+12.)); float tr=3.+Hh(n+40.)*4.;
-            float tt=cov(length(lc-tc)-tr*(.85+.25*vn(lc*.5)),w), ts=cov(length(lc-tc-so*.8)-tr,w);
+            float tt=cov(length(lc-tc)-tr*(.85+.25*vTr),w), ts=cov(length(lc-tc-so*.8)-tr,w);
             col*=1.-.5*ts*smoothstep(0.,.2,uSunL.y); col=mix(col,vec3(.03,.055,.02)*(.8+.4*nz2),tt); }
         }
       }

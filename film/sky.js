@@ -1,3 +1,4 @@
+import { NZ_GLSL } from './noisetex.js';
 // sky.js: real star catalog (HYG v4.1, mag <= 6.8) + Gaia Milky Way panorama, drawn at "infinity".
 // Usage: const sky = await createSky({ THREE, scene, assetBase }); each frame: sky.update(camera.position)
 //
@@ -227,13 +228,18 @@ vec3 marsSky(vec3 d, vec3 s, float k){
 float marsSunDisc(vec3 d, vec3 s){ return smoothstep(0.999992, 0.999996, dot(d, s)) + 0.04 * pow(max(dot(d, s), 0.), 3000.); }
 `;
 
-const AIR_NOISE = /* glsl */ `
+// tex: the baked noise texture (film/noisetex.js) stands in for the afbm octave loop. Only the no parallel compile path passes it: the HLSL compiler unrolls the loop
+// (5 octaves x 4 hashes) at every one of the 14 afbm calls of the dome program. Without tex this is the original source, byte for byte.
+const AIR_NOISE = tex => /* glsl */ `
 float ah(vec2 p){ p = fract(p * vec2(443.897, 441.423)); p += dot(p, p.yx + 19.19); return fract((p.x + p.y) * p.x); }
 float ah3(vec3 p){ p = fract(p * 0.3183099 + .1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float an(vec2 x){ vec2 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f);
   return mix(mix(ah(i), ah(i + vec2(1, 0)), f.x), mix(ah(i + vec2(0, 1)), ah(i + vec2(1, 1)), f.x), f.y); }
 // fbm with each octave faded to its mean as it nears the pixel footprint (fw = footprint in units of the base octave): no shimmer
-float afbm(vec2 p, float fw){ float v = 0., a = .5; for (int i = 0; i < 5; i++){ float k = 1. - smoothstep(.25, .6, fw); v += a * mix(.5, an(p), k); p = p * 2.03 + 17.1; fw *= 2.03; a *= .5; } return v; }
+${tex ? `${NZ_GLSL}
+// the mip chain fades the finer octaves with the footprint; the base octave fades on the original smoothstep
+float afbm(vec2 p, float fw){ return mix(.484, nzFbm(p, fw), 1. - smoothstep(.25, .6, fw)); }`
+: `float afbm(vec2 p, float fw){ float v = 0., a = .5; for (int i = 0; i < 5; i++){ float k = 1. - smoothstep(.25, .6, fw); v += a * mix(.5, an(p), k); p = p * 2.03 + 17.1; fw *= 2.03; a *= .5; } return v; }`}
 `;
 
 // Jezero from altitude, procedural (no download): 45 km crater (degraded, uneven rim, Neretva breach in the west), the western delta
@@ -243,6 +249,19 @@ const JEZERO_GLSL = /* glsl */ `
 const vec2 JC = vec2(6000., 6500.); const float JR = 22500.;
 const vec2 JA = vec2(-14900., -1600.); const vec2 JAX = vec2(0.992, 0.123);   // delta apex at the inlet, fan axis toward the colony
 float rimCrest(float az){ return 640. + 160. * sin(az * 3. + 1.) + 90. * sin(az * 7. + 2.3) - 520. * exp(-((az + 2.77) / 0.09) * ((az + 2.77) / 0.09)); }
+// one crater field: one candidate per cell of size sc (kept where its hash is over thr). A crater centre sits .2 to .8 into its cell and a crater reaches .3 from it, so only
+// the 2 x 2 cells nearest p can touch it (the old 3 x 3 sweep added the other five as exact zeros): same picture, 4 candidates in place of 9, no loop left to unroll
+float craterAt(vec2 gi, vec2 gf, vec2 o, float sc, float thr){
+  vec2 rn2 = vec2(ah(gi + o), ah(gi + o + 7.3));
+  float rad = 0.08 + 0.22 * pow(ah(gi + o + 3.1), 2.), on = step(thr, ah(gi + o + 11.7));
+  float d = length(o + rn2 * 0.6 + 0.2 - gf) / rad;
+  return on * sc * rad * 0.07 * ((d < 1. ? (d * d - 1.) : 0.) + 0.25 * exp(-((d - 1.) / 0.18) * ((d - 1.) / 0.18)));
+}
+float craters(vec2 p, float sc, float thr, float fw){
+  vec2 g = p / sc, gi = floor(g), gf = fract(g), o = vec2(gf.x < .5 ? -1. : 0., gf.y < .5 ? -1. : 0.);
+  return (craterAt(gi, gf, o, sc, thr) + craterAt(gi, gf, o + vec2(1., 0.), sc, thr) + craterAt(gi, gf, o + vec2(0., 1.), sc, thr) + craterAt(gi, gf, o + vec2(1., 1.), sc, thr))
+    * (1. - smoothstep(0.3, 0.9, fw / sc * 4.));
+}
 float jezH(vec2 p, float fw, out vec3 alb){
   vec2 q = p - JC; float r = length(q) / JR, az = atan(q.y, q.x);
   float n1 = afbm(p / 7000., fw / 7000.), n2 = afbm(p / 900. + 3., fw / 900.);
@@ -259,15 +278,7 @@ float jezH(vec2 p, float fw, out vec3 alb){
   float vx = p.x - JA.x, vz = JA.y + 1700. * sin(vx / 4200.) + 600. * sin(vx / 1300.);
   h -= (1. - smoothstep(350., 900., abs(p.y - vz))) * smoothstep(400., -2500., vx) * 140.;
   // small craters (two sizes)
-  for (int s = 0; s < 2; s++){
-    float sc = s == 0 ? 2600. : 650.; vec2 g = p / sc, gi = floor(g), gf = fract(g);
-    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++){
-      vec2 o = vec2(i, j), rn2 = vec2(ah(gi + o), ah(gi + o + 7.3));
-      float rad = 0.08 + 0.22 * pow(ah(gi + o + 3.1), 2.), on = step(s == 0 ? 0.82 : 0.7, ah(gi + o + 11.7));
-      float d = length(o + rn2 * 0.6 + 0.2 - gf) / rad;
-      h += on * sc * rad * 0.07 * ((d < 1. ? (d * d - 1.) : 0.) + 0.25 * exp(-((d - 1.) / 0.18) * ((d - 1.) / 0.18))) * (1. - smoothstep(0.3, 0.9, fw / sc * 4.));
-    }
-  }
+  h += craters(p, 2600., .82, fw) + craters(p, 650., .70, fw);
   // colour: plains butterscotch fines, darker crater floor + dark sand, pale layered delta, bright bedrock on the rim
   vec3 fines = vec3(.62, .38, .22), floorC = vec3(.40, .27, .19), sand = vec3(.17, .12, .10), deltaC = vec3(.70, .50, .34), bed = vec3(.68, .52, .40);
   alb = rn < 0.97 ? floorC : fines;
@@ -282,8 +293,8 @@ float jezH(vec2 p, float fw, out vec3 alb){
 const DOME_VERT = /* glsl */ `varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
 // the far ground (Jezero from altitude) as one function: the dome draws it, and the colony terrain fades into exactly this before its
 // own square edge (colony.js), so the 9 km mesh never shows a seam
-export const JEZ_GROUND_GLSL = /* glsl */ `
-${AIR_NOISE}
+export const jezGroundGlsl = tex => /* glsl */ `
+${AIR_NOISE(tex)}
 ${MARS_SKY_GLSL}
 ${JEZERO_GLSL}
 const float RM = 3389500.;
@@ -311,10 +322,10 @@ vec3 jezAir(vec3 gc, vec3 ro, vec3 rd, float hgt, float dist, vec3 S, float k){
   return gc * ae.x + marsSky(normalize(vec3(rd.x, 0.02, rd.z)), S, k) * (1. - ae.x);
 }`;
 
-const DOME_FRAG = /* glsl */ `
+const DOME_FRAG = tex => /* glsl */ `
 uniform vec3 uSun, uOrigin; uniform float uK, uNight, uT, uAmb, uFogN, uFogF;
 varying vec3 vW;
-${JEZ_GROUND_GLSL}
+${jezGroundGlsl(tex)}
 void main(){
   vec3 ro = cameraPosition - uOrigin, rd = normalize(vW - cameraPosition), S = normalize(uSun);
   vec3 sky = marsSky(rd, S, uK);
@@ -360,10 +371,10 @@ void main(){
 }`;
 
 const VEIL_VERT = /* glsl */ `varying vec2 vS; void main(){ vS = position.xy; gl_Position = vec4(position.xy, 0., 1.); }`;
-const VEIL_FRAG = /* glsl */ `
+const VEIL_FRAG = tex => /* glsl */ `
 uniform float uE, uT, uAsp, uFlow; uniform vec3 uSky, uLit; uniform vec2 uSunS;
 varying vec2 vS;
-${AIR_NOISE}
+${AIR_NOISE(tex)}
 float fb(vec2 p){ return afbm(p, 0.); }
 void main(){
   float e = uE; vec2 s = vS * vec2(uAsp, 1.); float r = length(s), ang = atan(s.y, s.x), lr = log(max(r, 1e-3));
@@ -397,17 +408,20 @@ void main(){
   gl_FragColor = vec4(col, a);
 }`;
 
-// createMarsAir({ THREE, origin }): { dome, veil, entry(e, ctx), roots(), hemi(color), horizon(color), state }
+// createMarsAir({ THREE, origin, nz }): nz = the baked noise texture (no parallel compile path), null for the original loops.
+// { dome, veil, entry(e, ctx), roots(), hemi(color), horizon(color), state }
 // origin: the colony origin in world space (main.js COL). See d61/CINEMA-NOTES.md for the handshake.
-export function createMarsAir({ THREE, origin = new THREE.Vector3(0, -6000, 0) } = {}) {
+export function createMarsAir({ THREE, origin = new THREE.Vector3(0, -6000, 0), nz = null } = {}) {
   const sm = THREE.MathUtils.smoothstep, cl = v => Math.min(1, Math.max(0, v));
   const domeU = { uSun: { value: new THREE.Vector3(-0.9, 0.33, -0.2).normalize() }, uOrigin: { value: origin.clone() }, uK: { value: 1 }, uNight: { value: 0 }, uT: { value: 0 }, uAmb: { value: 1 }, uFogN: { value: 500 }, uFogF: { value: 4200 } };
+  if (nz) domeU.tNz = { value: nz };
   const dome = new THREE.Mesh(new THREE.SphereGeometry(6000, 64, 32), new THREE.ShaderMaterial({
-    vertexShader: DOME_VERT, fragmentShader: DOME_FRAG, uniforms: domeU, side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false }));
+    vertexShader: DOME_VERT, fragmentShader: DOME_FRAG(!!nz), uniforms: domeU, side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false }));
   dome.frustumCulled = false; dome.renderOrder = -20; dome.visible = false; dome.name = 'mars-air-dome';
   const veilU = { uE: { value: 0 }, uT: { value: 0 }, uAsp: { value: 1 }, uFlow: { value: 0 }, uSky: { value: new THREE.Color(0.9, 0.6, 0.38) }, uLit: { value: new THREE.Color(1.2, 0.8, 0.5) }, uSunS: { value: new THREE.Vector2(-1, 0.4) } };
+  if (nz) veilU.tNz = { value: nz };
   const vg = new THREE.BufferGeometry(); vg.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
-  const veil = new THREE.Mesh(vg, new THREE.ShaderMaterial({ vertexShader: VEIL_VERT, fragmentShader: VEIL_FRAG, uniforms: veilU, transparent: true, depthWrite: false, depthTest: false, fog: false,
+  const veil = new THREE.Mesh(vg, new THREE.ShaderMaterial({ vertexShader: VEIL_VERT, fragmentShader: VEIL_FRAG(!!nz), uniforms: veilU, transparent: true, depthWrite: false, depthTest: false, fog: false,
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }));
   veil.frustumCulled = false; veil.renderOrder = 999; veil.visible = false; veil.name = 'mars-air-veil';
   // CPU copy of the sky model for fog / hemisphere colours (same constants as MARS_SKY_GLSL, horizon direction only)
