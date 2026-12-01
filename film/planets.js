@@ -457,6 +457,8 @@ export function createPlanets({ THREE, scene, renderer, toSun, EARTH, MOON, MARS
   let air = null;
   air = createMarsAir({ THREE, nz }); scene.add(air.dome, air.veil);
   const entry = air ? (e, ctx) => air.entry(e, ctx) : undefined;
+  // film.js caps the loops of these shaders by default on the no parallel compile path (Firefox): the Mars octave loop and the two atmosphere marches (?ffatmo=full keeps them literal)
+  for (const o of [earth, clouds, mars, earthAtmo, marsAtmo]) o.material.userData.ffRoll = true;
   return { earth, moon, mars, clouds, earthAtmo, marsAtmo, phobos, air, entry, entryRoots: air ? air.roots : undefined,
     ready: Promise.all(pending), loadDeferred, update };
 }

@@ -20,7 +20,7 @@ import { createColony, COL, ARRIVE, ROCK_SITES } from './colony.js';
 import { clamp01, sstep, smoother, pchip, pmap, arcClock, lerp } from './util.js';
 import LOOK from './look.json.js';
 import { createGovernor } from './perf.js';
-import { FF, GOV_LOG, PAR_OK, POST_MAX, DPR_MAX, FFCHEAP, FFTEX } from '../env.js';
+import { FF, GOV_LOG, PAR_OK, POST_MAX, DPR_MAX, FFCHEAP, FFTEX, FFATMO_FULL, FFBENCH } from '../env.js';
 import { makeNoiseTex } from './noisetex.js';
 import { footerView } from '../footer/footer3d.js';
 import { toFooter } from '../footer/foot-model-plan.js';
@@ -831,9 +831,9 @@ export function createFilm({ THREE, host, section, scenes, sol, quality, files }
   // thousands of statements (see test/dump-glsl.mjs). The bound becomes min(N, uLoopCap) with uLoopCap a uniform (4096): the same result, a real loop in the program.
   // Only the film's own shader strings are touched (three's chunks are still unexpanded #include lines at this point). Program keys keep their old part, so sharing is unchanged.
   const LOOPCAP = { value: 4096 }, capSrc = src => src.replace(/for\s*\(\s*int\s+(\w+)\s*=\s*(-?\d+)\s*;\s*\1\s*(<=|<)\s*(\d+)\s*;/g, (m, v, a, op, b) => (+b - +a + (op === '<=' ? 1 : 0) >= 3 ? `for (int ${v} = ${a}; ${v} ${op} min(${b}, uLoopCap);` : m));
-  const capped = new WeakSet();
+  const capped = new WeakSet(), CAP_PLANETS = !PAR_NOW && !FFATMO_FULL; // the planet shaders (planets.js ffRoll) get the loop caps by default on this path: the Mars octave loop and the atmosphere marches, same picture
   function cheapen(m) {
-    if (!CHEAP || !m || capped.has(m) || m.isRawShaderMaterial || !(m.isShaderMaterial || m.isMeshStandardMaterial)) return; capped.add(m);
+    if (!(CHEAP || (CAP_PLANETS && m && m.userData.ffRoll)) || !m || capped.has(m) || m.isRawShaderMaterial || !(m.isShaderMaterial || m.isMeshStandardMaterial)) return; capped.add(m);
     if (m.onBeforeCompile === THREE.Material.prototype.onBeforeCompile) { // a plain ShaderMaterial: its own source, before its first compile
       if (!m.isShaderMaterial) return;
       const f = capSrc(m.fragmentShader); if (f !== m.fragmentShader) { m.fragmentShader = 'uniform int uLoopCap;\n' + f; m.uniforms.uLoopCap = LOOPCAP; }
@@ -987,6 +987,13 @@ export function createFilm({ THREE, host, section, scenes, sol, quality, files }
     if (!dead && lastMode !== 'colony') timed('throwaway colony', () => throwaway('colony'));
     colonyWarmed = true;
     if (GOV_LOG) logTop('colony warmed');
+    if (FFBENCH) runBench();
+  }
+  // ?ffbench=1: with everything warm, hand the renderer to film/ffbench.js (a lazy chunk, only fetched with the flag). It compiles throwaway variants of the slow programs one
+  // at a time and calls calm() before each: no input for QUIET ms and the film canvas off screen. The live loop is not touched; it only has to forget its cached GL state after each one
+  async function runBench() {
+    const calm = async () => { while (!dead && (performance.now() - lastIn < QUIET || onScreen())) await wait(250); return !dead; };
+    try { const { runFFBench } = await import('./ffbench.js'); if (!dead) await runFFBench({ renderer, calm, isDead: () => dead }); } catch (e) { console.warn('[ffbench] failed', e); }
   }
 
   // ================================================================ lifecycle

@@ -6,6 +6,8 @@ import { createMarsEnv, createHabitatAssets, colonyLayout } from './habitat.js';
 import { createColonyLife } from './machines.js';
 import { easeOut, sstep, snapShadow } from './util.js';
 import { jezGroundGlsl } from './sky.js';
+import { ROLL, ROLL_DECL } from './noisetex.js';
+import { FFROLL } from '../env.js';
 import { loadTex } from '../kit/bitmap.js';
 
 export const COL = { x: 0, y: -6000, z: 0 };   // far below the solar system, inside its own sky dome
@@ -28,6 +30,7 @@ float fbm(vec3 p){ return nzFbm(p.xy + zOff(p.z), 0.); }`;
 // env: { THREE, renderer, scene, cam, planets, sunLight, ambient, hemi, files: { dtm, dtmN, hiBump, ctxBump }, HIGH, lateRockets(rockets), lodPath() -> [Vector3] }
 export function createColony({ THREE, renderer, scene, cam, planets, sunLight, ambient, hemi, files, HIGH, lateRockets, lodPath, nz = null }) {
 const COLV = new THREE.Vector3(COL.x, COL.y, COL.z); // COL (module level) is plain numbers, COLV the Vector3
+const RL = !!nz && FFROLL; // rolled calls (noisetex.js ROLL): the terrain's normal taps and the Jezero ground height, no parallel path only
 const NZ = H3 + (nz ? '' : FBM_LOOP); // nz: the baked noise texture, no parallel compile path only (see FBM_TEX, which follows jezGroundGlsl: that one declares the sampler)
 const DN = files.dtmN || 512; // DTM texels per half side (512 high, 256 low): baked into the terrain program, one per tier
 const colony = new THREE.Group(); colony.position.copy(COLV); colony.visible = false; scene.add(colony);
@@ -116,16 +119,19 @@ const JF = 'const float JF0=3300., JF1=4400.;\n';
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 });
   mat.customProgramCacheKey = () => 'jezeroTerrain';
   mat.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, terrU); if (nz) sh.uniforms.tNz = { value: nz };
+    Object.assign(sh.uniforms, terrU); if (nz) { sh.uniforms.tNz = { value: nz }; if (RL) sh.uniforms.uRoll = ROLL; }
     Object.assign(sh.uniforms, { uJSun: air.uSun, uJK: air.uK, uJAmb: air.uAmb, uJOrigin: air.uOrigin });
-    sh.vertexShader = JF + TERR_GL + '\nvarying vec3 vTP; varying vec3 vTN;\n' + sh.vertexShader
+    sh.vertexShader = JF + TERR_GL + (RL ? ROLL_DECL : '') + '\nvarying vec3 vTP; varying vec3 vTN;\n' + sh.vertexShader
       .replace('#include <beginnormal_vertex>', `vec3 objectNormal; { vec2 p=position.xz; float e=8.;
-          objectNormal=normalize(vec3(-(terrH(p+vec2(e,0.))-terrH(p-vec2(e,0.)))/(2.*e),1.,-(terrH(p+vec2(0.,e))-terrH(p-vec2(0.,e)))/(2.*e))); vTN=objectNormal; }
+          ${RL ? `// the four normal taps are one loop: terrH (two DTM bilinear reads of 4 taps each) is compiled once, not four times
+          vec4 th=vec4(0.);
+          for(int i=0;i<min(4,uRoll);i++){ float v=terrH(p+(i==0?vec2(e,0.):i==1?vec2(-e,0.):i==2?vec2(0.,e):vec2(0.,-e))); if(i==0) th.x=v; else if(i==1) th.y=v; else if(i==2) th.z=v; else th.w=v; }
+          objectNormal=normalize(vec3(-(th.x-th.y)/(2.*e),1.,-(th.z-th.w)/(2.*e)));` : `objectNormal=normalize(vec3(-(terrH(p+vec2(e,0.))-terrH(p-vec2(e,0.)))/(2.*e),1.,-(terrH(p+vec2(0.,e))-terrH(p-vec2(0.,e)))/(2.*e)));`} vTN=objectNormal; }
         #ifdef USE_TANGENT
           vec3 objectTangent = vec3( tangent.xyz );
         #endif`)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.y+=terrH(position.xz)-dot(position.xz,position.xz)/(2.*3389500.); vTP=transformed;'); // curvature: the dome ground is the planet sphere
-    sh.fragmentShader = JF + TERR_GL + '\nvarying vec3 vTP; varying vec3 vTN;\nuniform vec3 uJSun, uJOrigin; uniform float uJK, uJAmb;\n' + NZ + jezGroundGlsl(!!nz) + (nz ? FBM_TEX : '') + `
+    sh.fragmentShader = JF + TERR_GL + '\nvarying vec3 vTP; varying vec3 vTN;\nuniform vec3 uJSun, uJOrigin; uniform float uJK, uJAmb;\n' + NZ + jezGroundGlsl(!!nz, RL) + (nz ? FBM_TEX : '') + `
       // greyscale orbital images -> height for shading only
       float bumpL(vec2 p){ float a=uOn.y*(1.-smoothstep(640.,790.,max(abs(p.x),abs(p.y)))), b=uOn.z*(1.-smoothstep(5000.,5900.,max(abs(p.x),abs(p.y))));
         float hb=texture2D(tCtx,vec2(p.x/12000.+.5,.5-p.y/12000.)).r, ha=texture2D(tHi,vec2(p.x/1600.+.5,.5-p.y/1600.)).r;

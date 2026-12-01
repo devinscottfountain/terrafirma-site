@@ -54,3 +54,9 @@ export function makeNoiseTex(THREE) {
   tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter; tex.needsUpdate = true; tex.name = 'film-noise';
   cached = { THREE, tex }; return tex;
 }
+
+// Rolled calls (no parallel path with the noise texture, ?ffroll=0 turns it off). The HLSL compiler inlines every call, so a helper called 3 times is compiled 3 times
+// (the Jezero ground height: 3 samples x 2 crater scales x 4 candidates). A loop whose bound is a uniform it cannot see through stays a loop, so the body is compiled
+// once: same maths, same pixels. uRoll is that bound (4096, always above the trip counts); every user takes `min(N, uRoll)`.
+export const ROLL = { value: 4096 };
+export const ROLL_DECL = 'uniform int uRoll;\n';

@@ -1,4 +1,5 @@
-import { NZ_GLSL } from './noisetex.js';
+import { NZ_GLSL, ROLL, ROLL_DECL } from './noisetex.js';
+import { FFROLL } from '../env.js';
 // sky.js: real star catalog (HYG v4.1, mag <= 6.8) + Gaia Milky Way panorama, drawn at "infinity".
 // Usage: const sky = await createSky({ THREE, scene, assetBase }); each frame: sky.update(camera.position)
 //
@@ -245,7 +246,8 @@ float afbm(vec2 p, float fw){ return mix(.484, nzFbm(p, fw), 1. - smoothstep(.25
 // Jezero from altitude, procedural (no download): 45 km crater (degraded, uneven rim, Neretva breach in the west), the western delta
 // fan with its lobate front ending 2 km west of the colony, the inlet valley, small craters, dark floor sands. Metres, x east, z south,
 // origin = the colony, height 0 = the colony's ground.
-const JEZERO_GLSL = /* glsl */ `
+// roll: no parallel path with the noise texture (noisetex.js ROLL): the two crater fields share one loop over 8 candidates, so craterAt is compiled once, not 8 times per height sample
+const JEZERO_GLSL = roll => /* glsl */ `
 const vec2 JC = vec2(6000., 6500.); const float JR = 22500.;
 const vec2 JA = vec2(-14900., -1600.); const vec2 JAX = vec2(0.992, 0.123);   // delta apex at the inlet, fan axis toward the colony
 float rimCrest(float az){ return 640. + 160. * sin(az * 3. + 1.) + 90. * sin(az * 7. + 2.3) - 520. * exp(-((az + 2.77) / 0.09) * ((az + 2.77) / 0.09)); }
@@ -257,11 +259,23 @@ float craterAt(vec2 gi, vec2 gf, vec2 o, float sc, float thr){
   float d = length(o + rn2 * 0.6 + 0.2 - gf) / rad;
   return on * sc * rad * 0.07 * ((d < 1. ? (d * d - 1.) : 0.) + 0.25 * exp(-((d - 1.) / 0.18) * ((d - 1.) / 0.18)));
 }
-float craters(vec2 p, float sc, float thr, float fw){
+${roll ? `// both fields, 8 candidates in one loop: k 0..3 the 2600 m scale (2 x 2 cells), 4..7 the 650 m scale. Same terms, same order of sum as the two craters() calls below
+float craterSum(vec2 p, float fw){
+  float c0 = 0., c1 = 0.;
+  for (int k = 0; k < min(8, uRoll); k++) {
+    bool big = k < 4; float j = float(big ? k : k - 4), sc = big ? 2600. : 650.;
+    vec2 g = p / sc, gi = floor(g), gf = fract(g), o = vec2(gf.x < .5 ? -1. : 0., gf.y < .5 ? -1. : 0.) + vec2(mod(j, 2.), floor(j * .5));
+    float v = craterAt(gi, gf, o, sc, big ? .82 : .70);
+    if (big) c0 += v; else c1 += v;
+  }
+  return c0 * (1. - smoothstep(0.3, 0.9, fw / 2600. * 4.)) + c1 * (1. - smoothstep(0.3, 0.9, fw / 650. * 4.));
+}
+` : `float craters(vec2 p, float sc, float thr, float fw){
   vec2 g = p / sc, gi = floor(g), gf = fract(g), o = vec2(gf.x < .5 ? -1. : 0., gf.y < .5 ? -1. : 0.);
   return (craterAt(gi, gf, o, sc, thr) + craterAt(gi, gf, o + vec2(1., 0.), sc, thr) + craterAt(gi, gf, o + vec2(0., 1.), sc, thr) + craterAt(gi, gf, o + vec2(1., 1.), sc, thr))
     * (1. - smoothstep(0.3, 0.9, fw / sc * 4.));
 }
+`}
 float jezH(vec2 p, float fw, out vec3 alb){
   vec2 q = p - JC; float r = length(q) / JR, az = atan(q.y, q.x);
   float n1 = afbm(p / 7000., fw / 7000.), n2 = afbm(p / 900. + 3., fw / 900.);
@@ -278,7 +292,7 @@ float jezH(vec2 p, float fw, out vec3 alb){
   float vx = p.x - JA.x, vz = JA.y + 1700. * sin(vx / 4200.) + 600. * sin(vx / 1300.);
   h -= (1. - smoothstep(350., 900., abs(p.y - vz))) * smoothstep(400., -2500., vx) * 140.;
   // small craters (two sizes)
-  h += craters(p, 2600., .82, fw) + craters(p, 650., .70, fw);
+  h += ${roll ? 'craterSum(p, fw)' : 'craters(p, 2600., .82, fw) + craters(p, 650., .70, fw)'};
   // colour: plains butterscotch fines, darker crater floor + dark sand, pale layered delta, bright bedrock on the rim
   vec3 fines = vec3(.62, .38, .22), floorC = vec3(.40, .27, .19), sand = vec3(.17, .12, .10), deltaC = vec3(.70, .50, .34), bed = vec3(.68, .52, .40);
   alb = rn < 0.97 ? floorC : fines;
@@ -293,10 +307,10 @@ float jezH(vec2 p, float fw, out vec3 alb){
 const DOME_VERT = /* glsl */ `varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
 // the far ground (Jezero from altitude) as one function: the dome draws it, and the colony terrain fades into exactly this before its
 // own square edge (colony.js), so the 9 km mesh never shows a seam
-export const jezGroundGlsl = tex => /* glsl */ `
-${AIR_NOISE(tex)}
+export const jezGroundGlsl = (tex, roll = tex && FFROLL) => /* glsl */ `
+${roll ? ROLL_DECL : ''}${AIR_NOISE(tex)}
 ${MARS_SKY_GLSL}
-${JEZERO_GLSL}
+${JEZERO_GLSL(roll)}
 const float RM = 3389500.;
 vec3 sunCol(float se){ float am = 1. / (max(se, 0.) + 0.06); return exp(-vec3(0.05, 0.085, 0.15) * am * 1.6) * smoothstep(-0.04, 0.05, se); }
 // aerial perspective: dust scale height ~11 km, ~30 km visibility on the floor
@@ -304,9 +318,15 @@ vec2 aerial(float h0, float h1, float dist){ float H = 11000., b = 1. / 26000.; 
   float od = abs(h1 - h0) > 1. ? b * H * abs(a - c) * dist / abs(h1 - h0) : b * a * dist; return vec2(exp(-od), od); }
 // lit procedural ground at P (colony coords, height 0), fw = its pixel footprint (fwidth, taken by the caller in uniform flow)
 vec3 jezLit(vec3 P, float fw, vec3 S, float amb){
-  vec3 alb; float e = max(fw * 0.7, 25.);
+${roll ? `  vec3 alb = vec3(0.); float e = max(fw * 0.7, 25.), hx = 0., hz = 0., h0 = 0.;
+  // the three height samples (x step, z step, centre) are one loop: jezH is the biggest thing in the program, and it is compiled once instead of three times
+  for (int i = 0; i < min(3, uRoll); i++) {
+    vec3 a; float h = jezH(P.xz + (i == 0 ? vec2(e, 0.) : i == 1 ? vec2(0., e) : vec2(0.)), fw, a);
+    if (i == 0) hx = h; else if (i == 1) hz = h; else { h0 = h; alb = a; }
+  }
+` : `  vec3 alb; float e = max(fw * 0.7, 25.);
   vec3 ax; float hx = jezH(P.xz + vec2(e, 0.), fw, ax), hz = jezH(P.xz + vec2(0., e), fw, ax), h0 = jezH(P.xz, fw, alb);
-  vec3 n = normalize(vec3(-(hx - h0) / e, 1., -(hz - h0) / e));
+`}  vec3 n = normalize(vec3(-(hx - h0) / e, 1., -(hz - h0) / e));
   float NL = max(dot(n, S), 0.);
   float self = smoothstep(-0.02, 0.06, dot(n, S) - 0.0);
   return alb * (NL * self * sunCol(S.y) * 2.0 + vec3(.95, .6, .36) * 0.25 * amb * (0.6 + 0.4 * n.y));
@@ -414,7 +434,7 @@ void main(){
 export function createMarsAir({ THREE, origin = new THREE.Vector3(0, -6000, 0), nz = null } = {}) {
   const sm = THREE.MathUtils.smoothstep, cl = v => Math.min(1, Math.max(0, v));
   const domeU = { uSun: { value: new THREE.Vector3(-0.9, 0.33, -0.2).normalize() }, uOrigin: { value: origin.clone() }, uK: { value: 1 }, uNight: { value: 0 }, uT: { value: 0 }, uAmb: { value: 1 }, uFogN: { value: 500 }, uFogF: { value: 4200 } };
-  if (nz) domeU.tNz = { value: nz };
+  if (nz) { domeU.tNz = { value: nz }; if (FFROLL) domeU.uRoll = ROLL; }
   const dome = new THREE.Mesh(new THREE.SphereGeometry(6000, 64, 32), new THREE.ShaderMaterial({
     vertexShader: DOME_VERT, fragmentShader: DOME_FRAG(!!nz), uniforms: domeU, side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false }));
   dome.frustumCulled = false; dome.renderOrder = -20; dome.visible = false; dome.name = 'mars-air-dome';

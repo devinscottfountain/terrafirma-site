@@ -42,6 +42,43 @@ Idle gate: the site, space and post programs, the two throwaway draws and `post.
 | colony.Mesh terrain (dir1 pt1 hemi1 dirshadow1) | 1900 / 7 | 1575 (651 to 693) | 1908 / 1 | |
 | site 1854 lines (lot) | 1854 / 3 | 421 | 1858 / 2 | |
 
+## The compile bench (`?ffbench=1`, branch ff-size)
+One run on the machine that stalls compiles about 45 variants of the slowest programs, one at a time, and prints a line each plus one table. Headless Chrome here cannot time the D3D compiler, so this is how the real numbers get out.
+
+Run it
+1. Windows Firefox, window 1440 x 900, laptop plugged in. Open the site with `?gov=log&ffbench=1` (for example `https://<site>/?gov=log&ffbench=1`). Open the console (F12), tick Persist Logs, filter on `ffbench`.
+2. Leave the page alone at the top, do not scroll, until the line `[ffbench] done ...` appears (about 20 to 40 s after the loader goes: the bench starts after the colony warm-up). Each variant waits for 400 ms without input and for the film canvas to be off screen, so touching the page just pauses it; it resumes by itself. Do not scroll down to the film while it runs.
+3. Paste back: every `[ffbench]` line (copy the whole console output with the filter on), including the `summary` table (one console entry, it prints just before `done`) and the `done` line. Also paste the `about:support` Graphics block once per machine (GPU, ANGLE backend, display scale).
+4. Optional, for the same list on Chrome or Edge (D3D11 through ANGLE as well): add `&par=0` so the film takes the same no parallel path and the same sources get benched.
+
+Each line: `[ffbench] <program> <variant> <ms> frag <lines> lines <loops> loops ops <n> (link <ms> draw <ms> vert-ops <n> tex <n>)`. <ms> is create + compile + link + first draw. ops is the statement count after inlining and unrolling (the same estimate as `test/dump-glsl.mjs`, fragment stage); vert-ops the same for the vertex stage. The summary table adds `d`, the ms against that program's `current` line. `current-repeat` is the same program again (site ground only): the gap between the two is the noise of one run. The `warmup` line is a throwaway first compile that is not counted.
+
+How a variant is forced to finish: the final GLSL three handed to the driver is read back (`getShaderSource`), one change is made, and it is compiled on a throwaway raw GL program. `linkProgram` then `getProgramParameter(LINK_STATUS)` blocks until the link is done (no KHR_parallel_shader_compile on this path), and ANGLE's link is where both HLSL stages go through FXC. Some executables are built lazily at the first draw (the vertex shader for its input layout), so each variant is also drawn once, one triangle into a 1 x 1 offscreen target, and `readPixels` waits for the GPU. Every variant gets a unique, live no-op (main is wrapped; the wrapper adds a unique literal times a uniform that is 0 to the output), so no cache keyed on the source or on the generated HLSL can answer for it. The bench touches nothing visible: it makes no three.js objects, deletes every GL object it made (the run prints `gl objects leaked 0, three programs added 0`), and the film forgets its cached GL state after each variant. The code is film/ffbench.js, loaded with a dynamic import only when the flag is present. `test/check-ffbench.mjs` runs it headless and checks all of the above.
+
+What the variants are (names in the log)
+- site-ground (the ground quad, frag 2003 lines): `plain-no-ground-code` (the four injected pieces removed: the floor of a standard material with these lights), `no-noise-fb-vn`, `no-night-city-lod` (the macro lights block), `no-tree-loop`, `no-street-furniture-traffic`, `no-bump`, `no-photo-and-lamps`, `loops-rolled` (the two 3 step loops with a uniform bound), `pt-off`, `shadow-receive-off`, `fog-off`, `current-repeat`.
+- colony-ground (the terrain): `plain-no-ground-code`, `no-noise-fbm-afbm`, `old-jezlit-3-calls`, `old-terrain-normal-4-calls`, `old-all-before-rolling` (the source as it was before this round), `no-far-band-blend` (the jezLit blend at the mesh edge), `no-bump-normal`, `pt-off`, `shadow-receive-off`, `fog-off`.
+- air-dome: `old-all-before-rolling`, `old-jezlit-3-calls`, `no-craters`, `no-noise-afbm`, `no-jezlit-ground`, `no-rim-block`, `no-stars`, `sky-only-floor` (no ground, no rim, no stars: the sky alone).
+- mars-surface (the 140 line program, see below), atmosphere (the 16 x 3 march): `literal-loops` (no loop cap), `no-noise-fbm3`, `half-steps-8`, `quarter-steps-4`.
+- site-std-color and site-std-envmap (the 229 ms and 337 ms standard programs): `pt-off`, `envmap-off`.
+The point light, shadow and fog variants edit the defines and the one `if` that guards the point light block in the final text (three has already written the light counts into it as numbers).
+
+## What changed in ff-size (no parallel path only; Chrome and Safari frames are identical, max 0)
+Correction first: the `space.Mesh ... frag 140 lines 1 loops` program (354 ms, 167 ms with `?ffcheap=1`) is the Mars surface shader, not the atmosphere. Its one loop is `fbm3` (3 octaves, called several times); the two atmosphere programs are the 102 line ones with 2 loops (the 16 x 3 march) and were not in the lines you pasted. So what `?ffcheap=1` shortened was a rolled octave loop, and that is the thing to do everywhere: a loop whose bound the HLSL compiler cannot see through stays a loop and its body is compiled once. Hand unrolling the small loops that are left (site ground trees and night lights, 3 steps each) would do the opposite, so they stay loops, and your `ffcheap` run (ground unchanged) says they are not where the ground's time goes. The site ground is left alone this round: its 2764 ops are one long straight function (a dozen value noises, the street furniture, 31 texture reads) with no large helper called repeatedly (`vn` is the most repeated, 51 ops a call), so there is nothing to collapse without changing the picture. The bench lines for it decide what to cut.
+- Jezero ground (sky.js, colony.js), the biggest win. `jezLit` called `jezH` three times (x step, z step, centre for the normal), and each `jezH` holds 8 `craterAt` candidates and 4 `afbm`: 78 percent of the colony terrain fragment shader and 82 percent of the dome, inlined three times. Now the three samples are one loop (`for i < min(3, uRoll)`), and the two crater fields are one loop of 8 candidates (`craterSum`), so `jezH` and `craterAt` are compiled once. Same maths in the same order: the frames are bit identical. The terrain vertex shader's four normal taps (`terrH`, 8 texture reads each) are one loop as well.
+- `uRoll` (noisetex.js `ROLL`) is a uniform at 4096, only the bound the compiler cannot see; `?ffroll=0` puts the unrolled source back (A/B), `?fftex=0` turns the whole no parallel path (texture and rolls) back to the old one.
+- Planet shaders (planets.js, film.js `cheapen`): the Mars surface octave loop and the two atmosphere marches get the loop caps by default on this path (what `?ffcheap=1` did for them), `?ffatmo=full` keeps the literal bounds. `?ffcheap=1` still caps every loop of 3 or more steps in the film's own shaders. Same maths, same picture.
+
+Operation counts (`test/dump-glsl.mjs`, statements after inlining; a capped loop counts once, a literal loop multiplied out)
+| Program | frag ops before | frag ops now | vert ops before | vert ops now |
+| --- | --- | --- | --- | --- |
+| colony.Mesh terrain | 3036 | 993 | 780 | 337 |
+| space.mars-air-dome | 2886 | 843 | 4 | 4 |
+| site.Mesh ground | 2764 | 2764 (left alone) | 21 | 21 |
+| space.Mesh Mars surface (140 lines) | 2074 | 954 | 8 | 8 |
+| space.Mesh atmosphere x2 (102 lines) | 2407 | 173 | 4 | 4 |
+These are proxies. Your ms for the same programs after this build go in the table below.
+
 ## Flip in this order (one change at a time, then stack the ones that helped)
 | # | URL / change | Isolates |
 | --- | --- | --- |
