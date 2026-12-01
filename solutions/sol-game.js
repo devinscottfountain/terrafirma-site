@@ -557,9 +557,9 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
   // ------------------------------------------------------------------ the dig stroke
   // bucket angle along the fill: eased in, curling shut over the last third
   const sstep = k => k * k * (3 - 2 * k);
-  // (the bucket turns with the stick to hold its attitude, and curls on top of that, shut over the last half: its cylinder only ever curls)
-  const phAt = k => PH.dig + (T2B - T2A) * k + (PH.full - PH.dig - (T2B - T2A)) * sstep(clamp((k - 0.4) / 0.6, 0, 1));
-  const sk = { r: 9, y: 0, ph: 0 };
+  // (the bucket turns with the stick to hold its attitude, and curls under it from the digging angle at the ground to shut (A3C) as the stick comes in, so the scoop rolls in through the whole pull and the breakout only lifts)
+  const A3ZE = -56 * Math.PI / 180, A3END = A3C, BRK = 0.7, A3E = PH.dig - T2A, phAt = k => T2A + (T2B - T2A) * k + A3E + ((op.zone ? A3ZE : A3END) - A3E) * k;
+  const sk = { r: 9, y: 0, ph: 0, a1: 0, a2: 0 }; let a2c = 0;
   let kT = 0, digSw = 0;   // stroke progress (planned), the bearing of the bite
   // the tip on the stroke at progress k along bearing sw: the stick at its angle for k, the bucket at phAt(k), the teeth at the cut depth
   // there; the boom is whatever holds that (it only makes the small correction). r and the cut depth lean on each other: three rounds.
@@ -567,7 +567,24 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
     const t2 = T2A + (T2B - T2A) * k, ph = phAt(k), c = Math.cos(ph), s = Math.sin(ph), tx = TX * c - TY * s, ty = TX * s + TY * c, s2 = Math.sin(t2), c2 = Math.cos(t2);
     let r = o.r || 9;
     for (let i = 0; i < 3; i++) r = (PIN_X + BL * Math.cos(Math.asin(clamp((((digY(sw, r) - rootY) / MS) - ty - SL * s2 - PIN_Y) / BL, -0.97, 0.97))) + SL * c2 + tx) * MS;
-    o.r = r; o.y = digY(sw, r) + LIFT * sstep(clamp((k - 0.3) / 0.7, 0, 1)) + 0.7 * sstep(clamp((k - 0.78) / 0.22, 0, 1)); o.ph = ph; return o;   // (the boom lifts a little through the second half and out as the bucket closes)
+    o.a1 = Math.asin(clamp((((digY(sw, r) - rootY) / MS) - ty - SL * s2 - PIN_Y) / BL, -0.97, 0.97)); o.a2 = t2 - o.a1;
+    o.r = r; o.y = digY(sw, r) + LIFT * sstep(clamp((k - 0.3) / 0.7, 0, 1)) + (op.zone ? 1.0 * sstep(clamp((k - 0.72) / 0.28, 0, 1)) : BRK * sstep(clamp((k - 0.78) / 0.22, 0, 1))); o.ph = ph; return o;   // (the boom lifts a little through the second half and out as the bucket closes)
+  }
+  // the same stroke with the stick command only ever moving toward the cab (a2 never extends): where the cut surface drops under the teeth the boom takes the depth, the stick holds
+  function strokeMono(k, sw, o, first) {
+    strokeAt(k, sw, o); const lift = o.y - digY(sw, o.r);
+    a2c = first ? o.a2 : Math.min(a2c, o.a2);
+    if (a2c < o.a2 - 1e-6) {
+      const a3 = o.ph - (o.a1 + o.a2);   // (the bucket keeps its angle under the stick, so the curl is unchanged)
+      let a1 = o.a1, r = o.r;
+      for (let i = 0; i < 6; i++) {
+        const ph = a1 + a2c + a3, c = Math.cos(ph), s = Math.sin(ph), tx = TX * c - TY * s, ty = TX * s + TY * c;
+        a1 = Math.asin(clamp((((digY(sw, r) - rootY) / MS) - ty - SL * Math.sin(a1 + a2c) - PIN_Y) / BL, -0.97, 0.97));
+        r = (PIN_X + BL * Math.cos(a1) + SL * Math.cos(a1 + a2c) + tx) * MS;
+      }
+      const ph = a1 + a2c + a3; o.r = r; o.ph = ph; o.y = digY(sw, r) + lift;
+    }
+    return o;
   }
   const bearing = (x, z) => wrap(Math.atan2(-(z - body.z), x - body.x) - body.yaw);
   // out over the start of a bite: the stick out, the teeth just over the ground, the bucket at its digging angle
@@ -641,7 +658,7 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
         break;
       case 'reach': {   // out over the bite: swing, stick out, boom set and the bucket to its digging angle, all at once
         digSw = bearing(op.x, op.z); tg.sw = digSw; hoverPose(digSw);
-        if (load > CAP * 0.15 && Math.abs(cur.r - tg.r) > 3) tg.ph = PH.carry;   // (a repeat pass with a loaded bucket: it stays curled while the stick reaches out and opens only over the last 3 m, so the heap is not tipped back into the cut)
+        if (load > CAP * 0.15 && Math.abs(cur.r - tg.r) > 3) { tg.ph = PH.carry; tg.y += 0.9; }   // (a repeat pass with a loaded bucket: it stays curled while the stick reaches out and opens only over the last 3 m, so the heap is not tipped back into the cut)
         if ((Math.abs(wrap(cur.sw - digSw)) < 0.3 && Math.abs(cur.r - tg.r) < 1.2 && cur.y - tg.y < 1.5) || stepT > 6) { site.spins = 0; go('lower'); }
         break;
       }
@@ -653,11 +670,11 @@ export function createDig({ THREE, exc, field, camera, canvas, interactive, MSCA
       case 'drag': {   // the stroke: stick in from 40 degrees out to vertical, the bucket curling, the boom holding the depth
         const cap = capNow(), kS = (ARM.a1 + ARM.a2 - T2A) / (T2B - T2A);
         kT = Math.min(1, kT + dt / (op.zone ? TDZ : TD) * (load >= cap * 0.98 ? 2 : 1), stepT < (op.zone ? TDZ : TD) * 1.6 ? Math.max(kT, kS + 0.14) : 1);   // (held back while the stick lags, for a while only: a guard holding the pose up must not stall the stroke; a full bucket finishes at twice the pace)
-        tg.sw = digSw; strokeAt(kT, digSw, sk); tg.r = sk.r; tg.y = sk.y; tg.ph = sk.ph;
+        tg.sw = digSw; (op.zone ? strokeMono(kT, digSw, sk, stepT <= dt * 1.5) : strokeAt(kT, digSw, sk)); tg.r = sk.r; tg.y = sk.y; tg.ph = sk.ph;
         if (kT >= 1) {
           if (op.zone && op.took < 0.04 && job.bi >= 0) markDead(job.bi);   // that spot will not cut: stop trying it
           // a zone bite goes on with the next spot in reach until the bucket is well filled (two more passes at most)
-          if (op.zone && !auto && op.passes < 2 && load < cap * 0.6 && job.on && !job.done && nextBite(pick0, true)) { op.passes++; op.x = pick0.x; op.z = pick0.z; mark('dig', op.x, op.z); go('reach'); }
+          if (op.zone && !auto && op.passes < 2 && load < cap * 0.6 && tip.y - ground(tip.x, tip.z) > 0.25 && job.on && !job.done && nextBite(pick0, true)) { op.passes++; op.x = pick0.x; op.z = pick0.z; mark('dig', op.x, op.z); go('reach'); }
           else go('curl');
         }
         break;
