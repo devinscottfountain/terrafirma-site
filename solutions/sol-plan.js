@@ -1,9 +1,9 @@
 // sol-plan.js: the Planning sequence (scene mode 0). A self-playing loop with its own clock, four steps:
-//   0 Drawing  (0 to 2.5 s)   a flat 2D site drawing from straight above, as big as the band allows: contour lines draw on, site boundary, sheet border and title
-//   1 Terrain  (2.5 to 7.5)   ONE object that never changes identity: the flat sheet tilts back (pitch only, 2.5 to 5.2), then the relief rises out of it (4.4 to 7.4); the contours stay on the surface
-//   2 Cut/fill (7.5 to 12.5)  the target grade (ONE flat level, the area mean, so cut = fill) appears; the ground tints red above it, blue below it
-//   3 Simulate (12.5 to 21.5) our machines carry it out in four hill-into-valley pairings, work fronts spread over the whole site; material streams cut to fill, red lowers, blue rises, the site ends flat
-// then a 1.5 s hold on the end frame and the loop restarts (23 s). Everything on screen is a pure function of the sequence time t
+//   0 Drawing  (0 to 0.9 s)   a short beat: the site drawing is ALREADY tilted into the 3D shot (same camera as the end of the old tilt) and lies flat as a sheet (dot field + contour lines); it fades in and the contours draw on fast. No camera or sheet motion.
+//   1 Terrain  (0.9 to 5.9)   the relief rises out of the sheet (0.9 to 4.7); the contours stay on the surface
+//   2 Cut/fill (5.9 to 10.9)  the target grade (ONE flat level, the area mean, so cut = fill) appears; the ground tints red above it, blue below it
+//   3 Simulate (10.9 to 19.9) our machines carry it out in four hill-into-valley pairings, work fronts spread over the whole site; material streams cut to fill, red lowers, blue rises, the site ends flat
+// then a 1.5 s hold on the end frame and the loop restarts (21.4 s). The camera is the tilted shot from t = 0 on, so the restart never shows a flat view. Everything on screen is a pure function of the sequence time t
 // (planState below, the surface in sol-plan-surf.js, the machines in sol-plan-mach.js), so a seek or a jump needs no history. The only
 // live input is the edit field (the visitor's dig), which solutions.js freezes while Planning is up. Nothing leaves the site boundary.
 import { hF } from './sol-terrain.js';
@@ -13,8 +13,9 @@ import { solveArm } from './sol-game.js';
 import { HAUL } from './sol-machines.js';
 import { DUR, MS, FRONTS, TRK, makeMach, planMachines, pairProg } from './sol-plan-mach.js';
 
-export const STEP_T = [0, 2.5, 7.5, 12.5], STEP_END = [2.5, 7.5, 12.5, 21.5];
-export const RUN = 21.5, HOLD = 1.5, TOTAL = RUN + HOLD, DAYS = 9, STEPS = 4;
+const D1 = 0.9, SH = 2.5 - D1;   // step 0 is a 0.9 s beat; SH = how much earlier everything after it starts than in the version with the flat intro (2.5 s)
+export const STEP_T = [0, D1, 5.9, 10.9], STEP_END = [D1, 5.9, 10.9, 19.9];
+export const RUN = 19.9, HOLD = 1.5, TOTAL = RUN + HOLD, DAYS = 9, STEPS = 4;
 const clamp01 = v => (v < 0 ? 0 : v > 1 ? 1 : v);
 const lerp = (a, b, t) => a + (b - a) * t;
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
@@ -28,14 +29,15 @@ export function planState(t, o) {
   o.t = t;
   const step = tt < STEP_T[1] ? 0 : tt < STEP_T[2] ? 1 : tt < STEP_T[3] ? 2 : 3;
   o.step = step; o.stepT = clamp01((tt - STEP_T[step]) / (STEP_END[step] - STEP_T[step]));
-  o.reveal = clamp01(tt / 1.7); o.bound = clamp01(tt / 0.9);                 // contours and boundary draw on, well inside step 0
-  o.sheet = 1 - sstep(2.6, 4.0, tt);                                          // sheet border, title and elevation labels: gone during the tilt
-  o.cam = sst5((tt - 2.5) / 2.7);                                             // 1) the flat sheet tilts back (pitch only), 2.5 to 5.2, still at 2.5
-  o.lift = sst5((tt - 4.4) / 3.0);                                            // 2) the relief rises out of it, 4.4 to 7.4 (the camera has all but settled)
+  const to = tt + SH;                                                         // the clock of the old sequence (with the flat intro), for everything after step 0
+  o.reveal = clamp01(tt / 0.8); o.bound = clamp01(tt / 0.5);                  // contours and boundary draw on fast, inside the beat
+  o.sheet = 0;                                                                // no flat-drawing sheet border, title or elevation labels (they only fit the top-down view; kept in the state for the HUD)
+  o.cam = 1;                                                                  // the tilted 3D shot from the first frame (the pose the old tilt ended in); the fit, the lens and the sheet margin follow
+  o.lift = sst5((tt - D1) / 3.8);                                             // the relief rises out of the flat sheet, 0.9 to 4.7
   o.gain = o.lift * PLAN.K;
-  o.orbit = 0.26 * sst5((tt - 7.5) / 7.0) * (1 - sst5((tt - 14.5) / 7.0));    // a slow swing out and back from step 2 on: the end frame is square on
+  o.orbit = 0.26 * sst5((to - 7.5) / 7.0) * (1 - sst5((to - 14.5) / 7.0));    // a slow swing out and back from step 2 on: the end frame is square on
   o.zoom = 0;
-  o.target = sstep(7.5, 8.7, tt);                                             // the target plane fades in
+  o.target = sstep(7.5, 8.7, to);                                             // the target plane fades in
   const tau = tt > STEP_T[3] ? tt - STEP_T[3] : 0;
   o.tau = tau;
   let sum = 0;
@@ -44,8 +46,8 @@ export function planState(t, o) {
     o.pf[k] = sstep(0.3, 1.0, tau) * (1 - sstep(8.0, 8.8, tau));              // material streaming along pairing k
   }
   o.prog = sum / 4;                                                           // mean share of the cut and fill moved
-  o.tint = sstep(8.2, 10.4, tt) * (1 - sstep(8.0, 9.0, tau));                // red / blue colour: in at step 2, gone as grade is reached
-  o.labels = sstep(9.6, 10.6, tt) * (1 - sstep(0, 0.6, tau));                // volume labels: step 2 only (gone in the first 0.6 s of Simulate, before the machines are in)
+  o.tint = sstep(8.2, 10.4, to) * (1 - sstep(8.0, 9.0, tau));                // red / blue colour: in at step 2, gone as grade is reached
+  o.labels = sstep(9.6, 10.6, to) * (1 - sstep(0, 0.6, tau));                // volume labels: step 2 only (gone in the first 0.6 s of Simulate, before the machines are in)
   o.flow = sstep(0.3, 1.2, tau);                                              // material streaming (per pairing: pf)
   o.mach = sstep(0, 0.6, tau);                                                // machines fade in as the step starts
   o.fade = sstep(0, 0.4, t) * (1 - sstep(TOTAL - 0.4, TOTAL, t));            // short dip across the loop restart (no hard cut)

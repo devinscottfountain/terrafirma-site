@@ -1,5 +1,5 @@
 // shot-plan.mjs: contact sheets of the Planning sequence (software GL, so a look at composition and colour, not timing).
-//   node test/shot-plan.mjs            -> test/out/plan/plan-desktop.png (12 frames, 1440 x 900 stage), plan-phone.png (6 frames, 390 x 844), plan-switch.png (Planning at 16 s -> Execution, 4 frames), plan-transition.png (t = 0 to 7.5, 12 frames), plan-simulate.png (the simulate step, 12 frames)
+//   node test/shot-plan.mjs            -> test/out/plan/plan-desktop.png (12 frames, 1440 x 900 stage), plan-phone.png (6 frames, 390 x 844), plan-switch.png (Planning at 14.4 s -> Execution, 4 frames), plan-transition.png (t = 0 to 5.9, 12 frames), plan-simulate.png (the simulate step, 12 frames)
 // Needs ImageMagick (montage). Each frame has its time and step name burned in (top left).
 import { launch, serve, ORIGIN } from './lib-route.mjs';
 import { execFileSync } from 'node:child_process';
@@ -31,25 +31,25 @@ const sheet = (files, cols, w, out) => execFileSync('montage', [...files, '-tile
 const browser = await launch();
 { // desktop: 12 frames
   const page = await boot(browser, 'stage', { width: 1440, height: 900 }), files = [];
-  for (const t of [0.4, 1.2, 2.4, 3.5, 5, 7, 8.5, 11, 13.5, 16, 19, 21.4]) { const step = await stamp(page, t), f = path.join(tmp, `d-${t}.png`); await frame(page, f, `t = ${t.toFixed(1)} s   step ${NAMES[step]}`); files.push(f); }
+  for (const t of [0.1, 0.5, 0.9, 1.8, 3.2, 4.7, 6.5, 9, 11.5, 14.5, 17.5, 21.3]) { const step = await stamp(page, t), f = path.join(tmp, `d-${t}.png`); await frame(page, f, `t = ${t.toFixed(1)} s   step ${NAMES[step]}`); files.push(f); }
   sheet(files, 3, 720, path.join(OUT, 'plan-desktop.png')); await page.context().close();
 }
-{ // the drawing to the terrain (t = 0 to 7.5: the sheet, the tilt, the rise) and the simulate step (12.5 to 21.5): 12 frames each
+{ // the drawing to the terrain (t = 0 to 5.9: the tilted sheet, the rise) and the simulate step (10.9 to 19.9): 12 frames each
   const page = await boot(browser, 'stage', { width: 1440, height: 900 });
-  for (const [name, t0, t1] of [['plan-transition.png', 0, 7.5], ['plan-simulate.png', 12.6, 21.4]]) {
+  for (const [name, t0, t1] of [['plan-transition.png', 0.05, 5.9], ['plan-simulate.png', 11.0, 21.3]]) {
     const files = []; for (let k = 0; k < 12; k++) { const t = t0 + (t1 - t0) * k / 11, step = await stamp(page, t), f = path.join(tmp, `${name}-${k}.png`); await frame(page, f, `t = ${t.toFixed(2)} s   step ${NAMES[step]}`); files.push(f); }
     sheet(files, 3, 720, path.join(OUT, name)); }
   await page.context().close();
 }
 { // phone: 6 frames
   const page = await boot(browser, 'phone', { width: 390, height: 844 }), files = [];
-  for (const t of [1.2, 4, 8.5, 13.5, 17.5, 21.4]) { const step = await stamp(page, t), f = path.join(tmp, `p-${t}.png`); await frame(page, f, `t = ${t.toFixed(1)} s  ${NAMES[step]}`); files.push(f); }
+  for (const t of [0.6, 2.4, 6.9, 11.9, 15.9, 21.3]) { const step = await stamp(page, t), f = path.join(tmp, `p-${t}.png`); await frame(page, f, `t = ${t.toFixed(1)} s  ${NAMES[step]}`); files.push(f); }
   sheet(files, 6, 390, path.join(OUT, 'plan-phone.png')); await page.context().close();
 }
 { // the tab switch: Planning at 16 s to Execution, four frames over the flight
   const page = await boot(browser, 'stage', { width: 1440, height: 900 }), files = [];
-  await stamp(page, 16); let n = 0;
-  await frame(page, path.join(tmp, 's-0.png'), 'Planning t = 16.0 s (before the click)'); files.push(path.join(tmp, 's-0.png'));
+  await stamp(page, 14.4); let n = 0;
+  await frame(page, path.join(tmp, 's-0.png'), 'Planning t = 14.4 s (before the click)'); files.push(path.join(tmp, 's-0.png'));
   await page.evaluate(() => window.TFSolutions.sol.setMode(1, false));
   for (const k of [12, 30, 54, 150]) { await page.evaluate(k => window.TFSolutions.sol.renderNow(1 / 60, k), k - n); n = k; const f = path.join(tmp, `s-${k}.png`); await frame(page, f, `-> Execution, ${(k / 60).toFixed(2)} s into the flight`); files.push(f); }
   sheet(files, 3, 720, path.join(OUT, 'plan-switch.png')); await page.context().close();

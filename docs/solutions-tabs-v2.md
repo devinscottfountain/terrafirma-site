@@ -7,7 +7,7 @@ Tab order is Planning, Orchestration, Execution. Execution is open on load.
 
 | Tab (`data-tab`) | Card title | Before | Now |
 |---|---|---|---|
-| `planning` | Mission Planner | top-down blueprint | a self-playing sequence: 2D site drawing, 3D terrain, cut and fill overlay, simulation |
+| `planning` | Mission Planner | top-down blueprint | a self-playing sequence: the tilted site sheet, 3D terrain, cut and fill overlay, simulation |
 | `orchestration` | Mission Control | the dig game | a schedule (Gantt, in the DOM) whose tasks get assigned to machines; each machine's work appears on site |
 | `execution` | Accelerated Operations | three vehicles | the dig game, unchanged |
 
@@ -21,14 +21,16 @@ One site, one camera. A tab change is still a camera flight (about 1.4 s). Every
 - CSS sizes from Fountwind tokens (`--_spacing---N` is N px in rem; 4px / 8px grid only). Colours from tokens: `--_color---black`, `--_color---text`, `--_color---white`, `--_color---surface`, `--_color---neutral--900`, `--_color---brand--300`, `--_color---ring`.
 
 ## Planning sequence (scene owns the clock)
-Loop of 21.5 s, then a 1.5 s hold on the end frame, then restart. Runs only while the Planning tab is active and the section is in view. The state of everything (camera, terrain, machines, material) is a pure function of the sequence time `t`, so scrubbing and jumps need no history.
+Loop of 19.9 s, then a 1.5 s hold (21.4 s in all; the event's `dur` is 21.4) on the end frame, then restart. Runs only while the Planning tab is active and the section is in view. The state of everything (camera, terrain, machines, material) is a pure function of the sequence time `t`, so scrubbing and jumps need no history.
 
 | Step | Index | Time | What the visitor sees |
 |---|---|---|---|
-| Drawing | 0 | 0 to 2.5 s | A flat 2D site drawing seen from straight above: existing-ground contour lines draw on FAST (the client asked for this step at double speed), site boundary, a sheet border. No colour. |
-| Terrain | 1 | 2.5 to 7.5 s | The same drawing tilts into 3D while the ground rises and sinks out of it. The contour lines stay attached to the surface the whole time. |
-| Cut / fill | 2 | 7.5 to 12.5 s | The target grade appears. Red where the ground is above target (remove), blue where it is below (add). Deeper colour means more to move. Zone labels. |
-| Simulate | 3 | 12.5 to 21.5 s | Several of our machines carry out the plan. Material visibly moves from red areas into blue areas. Red lowers and blue rises until both reach target grade and the colour is gone. NOTHING leaves the site: no truck drives off, no arc points off the site. |
+| Drawing | 0 | 0 to 0.9 s | A short beat (Dec 1 change: the flat top-down intro is cut). The site drawing is ALREADY tilted into the 3D shot and lies flat as a sheet (dot field plus contour lines): it fades in and the contour lines draw on fast. No camera or sheet motion. No sheet border or title (they only fit a top-down view). No colour. |
+| Terrain | 1 | 0.9 to 5.9 s | The ground rises out of the sheet (0.9 to 4.7 s). The contour lines stay attached to the surface the whole time. The camera is the same shot from t = 0 (it is the pose the old tilt ended in; it is not refit). |
+| Cut / fill | 2 | 5.9 to 10.9 s | The target grade appears. Red where the ground is above target (remove), blue where it is below (add). Deeper colour means more to move. Zone labels. |
+| Simulate | 3 | 10.9 to 19.9 s | Several of our machines carry out the plan. Material visibly moves from red areas into blue areas. Red lowers and blue rises until both reach target grade and the colour is gone. NOTHING leaves the site: no truck drives off, no arc points off the site. |
+
+Before the Dec 1 change the steps ran 0 / 2.5 / 7.5 / 12.5 and ended at 21.5 (loop 23 s). Cut / fill and Simulate keep their lengths (5 s, 9 s) and Terrain keeps its 5 s; only step 0 shrank (2.5 s to 0.9 s), so everything after it starts 1.6 s earlier. The page reads step, `stepT`, `t` and `dur` from the event and hardcodes no step time or total, so no page change is needed (its `dur` of 21.5 is only a placeholder until the first event). The step 0 label is on screen for 0.9 s per loop. The loop restart fades the scene out and in again on the same tilted camera, so the flat view never shows. `{ step: 0 }` and a scrub to `t` 0 land on the sheet beat.
 
 The client's stated concern with the old version: it looked like all the material went off site. The simulate step must read as high ground filling low ground.
 
@@ -78,7 +80,7 @@ Scene mode indices stay 0 plan, 1 dig, 2 fleet. `home3d.js` maps `planning: 0, o
 ## Clarifications (after the page UI was built)
 - `[data-sol-ui]` wraps both blocks: a flex slot between the heading and the tab cards on desktop, `display: contents` under 992px.
 - Play button labels: `[data-when="playing"]` is the label shown WHILE playing, so its text is the action "Pause"; `[data-when="paused"]` reads "Play".
-- `tf:solutions-plan`: during the 1.5 s hold `t` stays clamped at `dur` (21.5), so the seek thumb parks at the end.
+- `tf:solutions-plan`: during the 1.5 s hold `t` stays clamped at the end of the run (19.9), so the seek thumb parks at the end. (The event's `dur` is the loop length with the hold, 21.4; the seek value is `t / dur`.)
 - `screenOf(key)` returns one reused object. Callers copy `x`, `y`, `visible` before the next call.
 - `tf:solutions-run`: the page reuses one event and one detail object. The scene reads `detail.p` synchronously and keeps no reference.
 - `{ reset: true }` is sent on every loop and every time the tab or the section is left. The scene treats repeated resets as no-ops.

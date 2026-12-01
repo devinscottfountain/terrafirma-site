@@ -1,5 +1,5 @@
 // Fake Solutions scene for test/sol-ui.html: five dots, window.tfSolutions.screenOf, event logging and visuals,
-// and a 23 s planning loop that answers tf:solutions-plan-set. Flags: ?noscene=1 (no tfSolutions), ?hidden=1 (visible:false).
+// and a 21.4 s planning loop that answers tf:solutions-plan-set. Flags: ?noscene=1 (no tfSolutions), ?hidden=1 (visible:false).
 (function () {
   var KEYS = ['dig', 'truck1', 'truck2', 'dozer', 'roller'];
   var q = new URLSearchParams(location.search);
@@ -76,13 +76,13 @@
   });
   window.addEventListener('tf:solutions-plan-set', function (e) { rec('plan-set', e.detail); show('plan-set', e.detail); planSet(e.detail || {}); });
 
-  // planning loop: 21.5 s sequence plus a 1.5 s hold, only while Planning is the active tab
-  var DUR = 21.5, LOOP = 23, STARTS = [0, 2.5, 7.5, 12.5], TOTAL = 18420, DAYS = 14;
+  // planning loop: 19.9 s sequence plus a 1.5 s hold, only while Planning is the active tab
+  var DUR = 19.9, LOOP = 21.4, STARTS = [0, 0.9, 5.9, 10.9], TOTAL = 18420, DAYS = 14;
   var mode = '', clock = 0, playing = true, lastEmit = 0, lastStep = -1;
-  function stepOf(t) { return t >= 12.5 ? 3 : t >= 7.5 ? 2 : t >= 2.5 ? 1 : 0; }
+  function stepOf(t) { return t >= 10.9 ? 3 : t >= 5.9 ? 2 : t >= 0.9 ? 1 : 0; }
   function emit(now) {
     var t = Math.min(clock, DUR), s = stepOf(t);
-    var end = s === 3 ? 21.5 : STARTS[s + 1], st = clamp((t - STARTS[s]) / (end - STARTS[s]));
+    var end = s === 3 ? DUR : STARTS[s + 1], st = clamp((t - STARTS[s]) / (end - STARTS[s]));
     var moved = s === 3 ? Math.round(TOTAL * st * st * (3 - 2 * st)) : 0;
     var day = s === 3 ? Math.max(1, Math.ceil(st * DAYS)) : 0;
     window.dispatchEvent(new CustomEvent('tf:solutions-plan', { detail: { t: t, dur: DUR, step: s, stepT: st, playing: playing, moved: moved, total: TOTAL, day: day, days: DAYS } }));

@@ -232,7 +232,7 @@ export function createHud(host, words, pal, { phone = false, prMax = 2 } = {}) {
     }
   }
 
-  // planning (sol-plan.js): the sheet on the flat drawing (a double border inside the safe band and a title block top right), the
+  // planning (sol-plan.js): the sheet frame on the flat drawing (a double border and a title block). The sequence no longer has a flat drawing, so S.sheet stays 0 and this is idle; kept for the target-grade label, the
   // target-grade label with a leader to the target pad, and the cut / fill labels with their volumes. Text is words (data-sol-plan-*), already upper case
   // in the state (no string work per frame).
   function plan(S, a) {

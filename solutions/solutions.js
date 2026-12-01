@@ -2,7 +2,7 @@
 // by scroll), with a real camera flight between them. Scene modes (home3d.js maps the tabs: planning 0, execution 1, orchestration 2):
 //   mode 1 (Execution tab)     = the dig: a drone chase cam behind one excavator, an operator HUD; desktop: draw a dig zone
 //                                (click corners, close on the first) and the excavator digs it out; the camera follows.
-//   mode 0 (Planning tab)      = a self-playing sequence on its own clock (sol-plan.js): flat site drawing, 3D terrain, cut / fill, simulation.
+//   mode 0 (Planning tab)      = a self-playing sequence on its own clock (sol-plan.js): the tilted site sheet (short beat), 3D terrain, cut / fill, simulation.
 //   mode 2 (Orchestration tab) = breadth: high and wide, three machines on three jobs, live paths, tags, data links.
 // The ground is a procedural survey point cloud lit by a low sun; the dig edits a persistent height field that the dots
 // and every machine read, so the hole stays for the page session and shows in all three views. No asset downloads.

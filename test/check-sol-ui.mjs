@@ -77,7 +77,7 @@ const shot = (page, name, sel = null) => (sel ? page.locator(sel).screenshot({ p
   await sleep(300);
   const sl = await log(page);
   const set = sl.find(l => l.ev === 'plan-set' && typeof l.d.t === 'number');
-  ok(set && Math.abs(set.d.t - 10.75) < 0.05 && set.d.playing === false, 'seek input sends {t, playing:false} ' + JSON.stringify(set && set.d));
+  ok(set && Math.abs(set.d.t - 9.95) < 0.05 && set.d.playing === false, 'seek input sends {t, playing:false} ' + JSON.stringify(set && set.d));
   ok(await page.getAttribute('[data-sol-plan-play]', 'aria-pressed') === 'false', 'seek leaves it paused');
   ok(await page.getAttribute('[data-sol-plan-step="2"]', 'aria-current') === 'step', 'seek to 500 lands on step 2');
   // while dragging the scene updates must not move the thumb
