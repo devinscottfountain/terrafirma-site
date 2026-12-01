@@ -1,9 +1,6 @@
 /* Solutions UI (Planning controls, Mission Control schedule). CSS keyed on data-sol-* hooks only; layout and type come from Fountwind utilities.
    Tokens only. !important is used only where a hooked element also carries a utility that sets the same property. */
 :root {
-  /* TODO Part C: replace with the Webflow variable names */
-  --sol-ui-task-dig: #f2a03a; --sol-ui-task-truck1: #4fc3e8; --sol-ui-task-truck2: #8bd17c; --sol-ui-task-dozer: #e0709a; --sol-ui-task-roller: #a58cf0;
-  --sol-ui-cut: #e5332a; --sol-ui-fill: #2f7bff;
   --sol-ui-line: color-mix(in srgb, var(--_color---white) 12%, transparent);
 }
 [data-sol-ui]:not(:has(> :not([hidden]))) { display: none; }
@@ -35,9 +32,9 @@
   background: color-mix(in srgb, currentColor 24%, transparent); border: 1px solid color-mix(in srgb, currentColor 72%, transparent);
 }
 [data-sol-task-fill] { background: currentColor; transform: scaleX(0); transform-origin: 0 50%; }
-[data-sol-color="dig"] { color: var(--sol-ui-task-dig); } [data-sol-color="truck1"] { color: var(--sol-ui-task-truck1); }
-[data-sol-color="truck2"] { color: var(--sol-ui-task-truck2); } [data-sol-color="dozer"] { color: var(--sol-ui-task-dozer); }
-[data-sol-color="roller"] { color: var(--sol-ui-task-roller); }
+[data-sol-color="dig"] { color: var(--_color---solutions--task-dig); } [data-sol-color="truck1"] { color: var(--_color---solutions--task-truck1); }
+[data-sol-color="truck2"] { color: var(--_color---solutions--task-truck2); } [data-sol-color="dozer"] { color: var(--_color---solutions--task-dozer); }
+[data-sol-color="roller"] { color: var(--_color---solutions--task-roller); }
 [data-sol-gantt-sweep] { top: 0; bottom: 0; right: 0; left: calc(var(--sol-name-w) + var(--_spacing---8)); }
 [data-sol-gantt-playhead] { opacity: 0; background: linear-gradient(to left, color-mix(in srgb, var(--_color---brand--300) 18%, transparent), transparent calc(var(--_spacing---1) * 64)); }
 [data-sol-gantt-playhead]::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 2px; background: var(--_color---brand--300); }
@@ -68,7 +65,7 @@
 [data-sol-plan-seek]::-moz-range-track { height: var(--_spacing---24); background: var(--sol-bg); }
 [data-sol-plan-seek]::-webkit-slider-thumb { -webkit-appearance: none; width: var(--_spacing---8); height: var(--_spacing---16); margin-top: var(--_spacing---4); background: var(--_color---white); border: 0; border-radius: 0; }
 [data-sol-plan-seek]::-moz-range-thumb { width: var(--_spacing---8); height: var(--_spacing---16); background: var(--_color---white); border: 0; border-radius: 0; }
-[data-sol-swatch="cut"] { background: var(--sol-ui-cut); } [data-sol-swatch="fill"] { background: var(--sol-ui-fill); }
+[data-sol-swatch="cut"] { background: var(--_color---solutions--cut); } [data-sol-swatch="fill"] { background: var(--_color---solutions--fill); }
 
 [data-sol-btn]:focus-visible, [data-sol-plan-seek]:focus-visible, [data-sol-task]:focus-visible { outline: 2px solid var(--_color---ring); outline-offset: 2px; }
 [data-sol-task]:focus-visible { outline-offset: -2px; }
