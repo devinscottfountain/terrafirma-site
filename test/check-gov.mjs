@@ -31,6 +31,30 @@ for (const q of [0, 1]) {
   const ok = n.min <= 1; if (!ok) bad++;
   rows.push(['30 fps GPU-bound', q ? q + ' ms' : 'exact', '0 drops', 'new (capOK off) min level ' + n.min + (ok ? ' ok' : ' FAIL'), o ? 'old (capOK on) min level ' + o.min + (o.min >= 3 ? ' STUCK' : '') : '']);
 }
+// warm-up stalls (film.js calls gov.warm() after every shader compile slice): injected stalls flagged as warm-up leave the level alone, the same stalls
+// unflagged still cost levels. Healthy 60 Hz frames with (a) a burst of ten consecutive 1 s stalls every 4 s (sustained-stall rule), (b) a 150 ms stall every 6th
+// frame (p90 / miss-rate rule). Run for 40 s each; the flagged run must never leave the top level, the unflagged one must.
+function stallRun(kind, flagged) {
+  const levels = []; const g = createGovernor({ high: true, apply: (_, lv) => levels.push(lv) });
+  let frames = 0;
+  for (let i = 0; i < 40 * 60; i++) {
+    const burst = kind === 'burst' && i % 240 >= 200 && i % 240 < 210, mid = kind === 'mid' && i % 6 === 5;
+    const stall = burst || mid;
+    if (stall && flagged) g.warm();
+    g.frame(burst ? 1000 : mid ? 150 : 16.67 + (rnd() - 0.5) * 0.8); frames++;
+  }
+  return { final: g.level, min: Math.min(...levels) };
+}
+for (const kind of ['burst', 'mid']) {
+  const f = stallRun(kind, true), u = stallRun(kind, false);
+  const okF = f.min === 5 && f.final === 5, okU = u.min < 5; if (!okF) bad++; if (!okU) bad++;
+  rows.push(['warm stalls ' + kind, 'flagged', 'min level ' + f.min + (okF ? ' ok (unchanged)' : ' FAIL'), 'unflagged', 'min level ' + u.min + (okU ? ' ok (drops)' : ' FAIL (should drop)')]);
+}
+// a flagged stall must not hide a real problem for long: after the warm-up ends, steady 30 fps frames still walk the level down
+{ const levels = []; const g = createGovernor({ high: true, apply: (_, lv) => levels.push(lv), capOK: () => false });
+  for (let i = 0; i < 200; i++) { if (i % 20 === 0) g.warm(); g.frame(i % 20 === 0 ? 900 : 16.67); }
+  for (let i = 0; i < 40 * 30; i++) g.frame(33.3);
+  const ok = Math.min(...levels) <= 3; if (!ok) bad++; rows.push(['warm then 30 fps GPU-bound', 'flagged', 'min level ' + Math.min(...levels) + (ok ? ' ok (still judged)' : ' FAIL')]); }
 for (const r of rows) console.log(r.join(' | '));
 console.log(bad ? 'FAIL ' + bad : 'check-gov ok');
 process.exit(bad ? 1 : 0);

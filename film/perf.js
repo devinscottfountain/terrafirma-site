@@ -16,6 +16,10 @@
 //          step down only when gpu p90 > GPU_DOWN (60 fps budget with main-thread headroom), up when < GPU_UP and the interval is clean
 //          or capped. Emergency and the interval miss rules are skipped then (a capped or main-thread-bound page says nothing about the GPU).
 //          Stall (HITCH) handling, hold(), holdUp(), probation and the ceiling work the same either way. state.gpu / state.capped show it.
+//   warm(): the film calls it after every shader warm-up slice (compile and link block the main thread, a D3D compile of one program can take a second). The frame that
+//           overlaps the slice and the next WARM_SKIP frames say nothing about throughput: they are dropped before they reach the window (no miss, no p90, no median,
+//           no stall count), and the window is emptied, so no level change is ever decided from a window that holds a warm-up frame. Time still passes (cool-down,
+//           ceiling life). Call it after the slice, before the next frame.
 //   Switches: ?perf=off or ?gov=0 (fixed at the start tier), ?perf=0..5 pins a level, ?perf=log or ?gov=log logs every change and the measured interval.
 //   start: first level (default the top). Firefox starts at 3: no GPU timer, so the first seconds would otherwise run at the top before any evidence.
 //   Quantised timers (privacy.resistFingerprinting rounds performance.now() to 16.67 or 100 ms): intervals then arrive as 0 / 33 / 100 for a steady 60 fps.
@@ -31,6 +35,7 @@ export const LADDER = [
 const TOP = LADDER.length - 1;
 const GPU_DOWN = 14, GPU_UP = 9;       // ms of GPU time per frame: over GPU_DOWN 60 fps is at risk, under GPU_UP there is room for a level up
 const MISS = 20, HITCH = 250;          // ms: over MISS missed 60 fps; over HITCH it is a one-off (compile, GC, tab switch), not throughput
+const WARM_SKIP = 3; // frames dropped after a warm-up slice, on top of the one that overlapped it
 const WIN = 40, COOL = 1500, UP_HOLD = 4000, PROBATION = 15000, CEIL_LIFE = 60000, ARRIVE = 600, EMERG = 33;
 
 import { GOV_OFF, GOV_LOG } from '../env.js';
@@ -39,7 +44,7 @@ export function createGovernor({ high = true, top = null, start = null, apply, h
   const P = qs.get('perf'), LOG = P === 'log' || GOV_LOG, OFF = P === 'off' || GOV_OFF, PIN = /^[0-5]$/.test(P || '') ? +P : null;
   const cap = top != null ? Math.max(0, Math.min(TOP, top)) : high ? TOP : 2; // low tier: never above level 2 (film.js keeps its post at FXAA there); phones go higher on pixel ratio only
   let level = PIN ?? (start != null ? Math.max(0, Math.min(cap, start)) : cap), ceil = cap, clock = 0, since = 0, cool = 0, upT = 0, lastUp = -1e9, ceilT = 0, applied = -1;
-  const dts = new Float32Array(WIN), srt = new Float32Array(WIN); let n = 0, head = 0, misses = 0, recent = 0, stalls = 0;
+  const dts = new Float32Array(WIN), srt = new Float32Array(WIN); let n = 0, head = 0, misses = 0, recent = 0, stalls = 0, skip = 0;
   const state = { level, ceil, p90: 0, med: 0, steps: 0, gpu: null, capped: false, coarse: false };
   const log = (...a) => { if (LOG) console.log('[film perf]', ...a); };
   // coarse-timer estimator: a zero interval proves the clock is quantised (a real vsync frame is never under 2 ms), then the last 8 intervals are averaged
@@ -66,6 +71,7 @@ export function createGovernor({ high = true, top = null, start = null, apply, h
     if (applied < 0) push('start');
     if (OFF || PIN != null) return;
     clock += Math.min(dtMs, 100);
+    if (skip > 0) { skip--; n = 0; head = 0; misses = 0; recent = 0; stalls = 0; upT = 0; return; } // a warm-up slice ran: this frame is not throughput
     if (dtMs > HITCH) { since = clock; if (++stalls >= 8 && level > 0) { stalls = 0; set(level - 1, 'sustained stalls'); } return; } // one stall is a hitch; eight in a row is throughput
     stalls = 0;
     if (clock - since < ARRIVE) return;                               // arrival frames say nothing about throughput
@@ -92,6 +98,7 @@ export function createGovernor({ high = true, top = null, start = null, apply, h
     frame, LADDER,
     get level() { return level; }, get ceil() { return ceil; }, get state() { return state; },
     pin(lv) { if (lv == null) return; ceil = cap; set(Math.max(0, Math.min(cap, lv)), 'pinned'); },
+    warm() { skip = WARM_SKIP + 1; n = 0; head = 0; misses = 0; recent = 0; stalls = 0; upT = 0; }, // see the header
     reset() { n = 0; head = 0; misses = 0; recent = 0; since = clock; }   // e.g. after a resize: the window measured something else
   };
 }

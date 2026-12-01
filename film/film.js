@@ -20,7 +20,7 @@ import { createColony, COL, ARRIVE, ROCK_SITES } from './colony.js';
 import { clamp01, sstep, smoother, pchip, pmap, arcClock, lerp } from './util.js';
 import LOOK from './look.json.js';
 import { createGovernor } from './perf.js';
-import { FF, GOV_LOG, PAR_OK, POST_MAX, DPR_MAX } from '../env.js';
+import { FF, GOV_LOG, PAR_OK, POST_MAX, DPR_MAX, FFCHEAP } from '../env.js';
 import { footerView } from '../footer/footer3d.js';
 import { toFooter } from '../footer/foot-model-plan.js';
 import { height as footHeight } from '../footer/foot-model-kit.js';
@@ -52,6 +52,8 @@ export function createFilm({ THREE, host, section, scenes, sol, quality, files }
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const PAR_NOW = PAR_OK && renderer.extensions.has('KHR_parallel_shader_compile'), CHEAP = PAR_NOW ? 0 : FFCHEAP; // ?ffcheap=1|2: the no-parallel path only (env.js)
+  if (CHEAP >= 2) renderer.shadowMap.type = THREE.BasicShadowMap; // 1 tap in place of 16 per shadowed pixel in all 30 lit programs: hard shadow edges
   renderer.shadowMap.autoUpdate = false; // shadows render only when the loop asks (site: every frame it matters, colony: on build changes)
   const canvas = renderer.domElement;
   Object.assign(canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', display: 'block' });
@@ -161,6 +163,10 @@ export function createFilm({ THREE, host, section, scenes, sol, quality, files }
   const radialTex = stops => { const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d'), g = x.createRadialGradient(128, 128, 0, 128, 128, 128); stops.forEach(([o, s]) => g.addColorStop(o, s)); x.fillStyle = g; x.fillRect(0, 0, 256, 256); return new THREE.CanvasTexture(c); };
   const sunCore = new THREE.Sprite(new THREE.SpriteMaterial({ map: radialTex([[0, 'rgba(255,255,255,1)'], [0.12, 'rgba(255,236,200,0.9)'], [0.35, 'rgba(255,170,80,0.25)'], [1, 'rgba(0,0,0,0)']]), color: 0xffffff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false }));
   scene.add(sunCore);
+  // Program cache keys hold the scene's light counts even for shaders that never read a light (three: numPointLights is in every key). The colony has one point light (the
+  // launch plume's, always visible there), space had none, so every shader the two worlds share (Mars' entry shaders, the heaviest programs in the film) compiled twice, once per count.
+  // A dark point light shown with the space worlds makes the counts equal: the same programs, compiled once. Intensity 0 and no shadow: nothing is lit or drawn differently.
+  const spaceLamp = new THREE.PointLight(0x000000, 0); spaceLamp.visible = false; scene.add(spaceLamp);
 
   const cut = () => post.resetMotion(); // hard cut: no motion blur or TAA/trail history across it
 
@@ -582,7 +588,8 @@ export function createFilm({ THREE, host, section, scenes, sol, quality, files }
     // these calls are only fallbacks (all idempotent), and ensure() only does work if the idle build has not finished by the swap
     if (s > 0.6) planets.loadDeferred('moon');
     if (S > -0.9) planets.loadDeferred('mars');
-    if (mode === 'colony') colonyW.ensure(); else if (S > 0.3) scheduleColony();
+    if (S > APPROACH_S) nearNow(); // the late warm-ups stop waiting for quiet (idleTurn)
+    if (mode === 'colony') colonyW.ensure(); else if (S > APPROACH_S) scheduleColony();
     const inCol = mode === 'colony', inSite = mode === 'site';
     const live = introOn ? 0 : sstep(S, -1.0, -0.92); // mouse drift + handheld fade in once the pull out lands
     let fov = 46, focus = 30;
@@ -636,7 +643,7 @@ export function createFilm({ THREE, host, section, scenes, sol, quality, files }
     // per-set switches: what is in the world, which light rig, shadow box
     if (mode !== lastMode) {
       site.group.visible = inSite; colonyGroup.visible = inCol;
-      const sp = !inSite && !inCol; spaceMeshes.forEach(m => (m.visible = sp));
+      const sp = !inSite && !inCol; spaceMeshes.forEach(m => (m.visible = sp)); spaceLamp.visible = sp;
       rig(inSite);
       post.motion.cutDist = mode === 'site' || mode === 'globe' ? 1e12 : 400;
       post.ao.enabled = inSite && HIGH; // contact shadows, only on the job site (trails are set per frame above)
@@ -727,8 +734,34 @@ export function createFilm({ THREE, host, section, scenes, sol, quality, files }
   const ric = window.requestIdleCallback ? (f, timeout = 700) => requestIdleCallback(f, { timeout }) : f => setTimeout(f, 120);
   const BUILD_WAIT = 300; // ms an idle build slot may wait on a busy main thread before it runs anyway, so the build always lands well before the swap
   let colonyIdle = false;
+  // ---- idle gate for the late warm-ups on the no-parallel path (Firefox). Compile and link block the main thread, and one D3D program can take a second, so the
+  // late phases (the colony build and its programs) only run in quiet: no wheel, touch, key, scroll or click for QUIET ms, one slice per idle slot, a yield between
+  // slices. Any input pauses it at once (the next slice just does not start); 400 ms of quiet resumes it. The fallback is the way it always ran (back to back
+  // slices with a macrotask hop): from the moment the film is within APPROACH_S of the entry swap, so a phase that is still unfinished cannot land inside the swap.
+  const QUIET = 400, APPROACH_S = 0.3; // APPROACH_S: the clock value where frame() has always called scheduleColony (the swap is CA = 0.46)
+  let lastIn = -1e9, near = false, wake = null;
+  const markIn = () => { lastIn = performance.now(); };
+  const IN_EVTS = ['wheel', 'touchstart', 'touchmove', 'keydown', 'scroll', 'pointerdown']; // scroll: Lenis eases for a second after the last wheel event
+  for (const e of IN_EVTS) addEventListener(e, markIn, { passive: true, capture: true });
+  const loadedP = document.readyState === 'complete' ? Promise.resolve() : new Promise(r => addEventListener('load', () => r(), { once: true }));
+  // resolves true when a slice may start now (quiet, in an idle slot), false when the fallback applies (near, or disposed): then the caller runs as it always did
+  const idleTurn = () => new Promise(done => {
+    let tm = 0, h = 0, over = false;
+    const fin = v => { if (over) return; over = true; clearTimeout(tm); if (h && window.cancelIdleCallback) cancelIdleCallback(h); wake = null; done(v); };
+    wake = () => fin(false);
+    const go = () => { h = 0; if (over) return; if (near || dead) return fin(false); performance.now() - lastIn < QUIET ? poll() : fin(true); };
+    const poll = () => {
+      if (near || dead) return fin(false);
+      const q = performance.now() - lastIn;
+      if (q < QUIET) { tm = setTimeout(poll, QUIET - q + 8); return; } // input: wait out the rest of the quiet period
+      if (window.requestIdleCallback) h = requestIdleCallback(go, { timeout: 200 }); else tm = setTimeout(go, 60);
+    };
+    poll();
+  });
+  const nearNow = () => { if (!near) { near = true; if (wake) wake(); } };
   // from boot: one small chunk per idle slot that has room for it (or once the slot times out, so it always finishes), then the
   // colony's programs compile off-screen. No scroll-speed gate: the colony is minutes of scroll away, a chunk now beats a build at the swap.
+  // No parallel compile: every chunk (and then every program slice) also waits for the quiet above.
   function scheduleColony() {
     if (colonyIdle || colonyW.done) return; colonyIdle = true;
     const tick = dl => {
@@ -736,7 +769,23 @@ export function createFilm({ THREE, host, section, scenes, sol, quality, files }
       if (dl && !dl.didTimeout && dl.timeRemaining && dl.timeRemaining() < 8) return ric(tick, BUILD_WAIT); // slot too short for a chunk: wait for a roomier one
       if (!colonyW.step()) ric(tick, BUILD_WAIT); else ric(warmColony, BUILD_WAIT);
     };
-    ric(tick, BUILD_WAIT);
+    if (PARALLEL) return ric(tick, BUILD_WAIT);
+    const quiet = async () => { // no parallel compile: build chunk by chunk in quiet slots, then warm
+      await loadedP;
+      for (let k = 1; !dead && !colonyW.done; k++) {
+        await idleTurn(); if (dead) return;
+        const t0 = performance.now(), n0 = renderer.info.programs.length, ctx = GOV_LOG ? `start ${t0.toFixed(0)} ms  canvas ${onScreen() ? 'on' : 'off'} screen  scrolled-500ms ${t0 - lastIn < 500 ? 'yes' : 'no'}` : '';
+        if (GOV_LOG) warmQA.push({ label: 'build', t: t0, since: t0 - lastIn, idle: !near });
+        const fin = colonyW.step(); gov.warm();
+        if (GOV_LOG) { // a chunk can compile too (the PMREM env maps: three's own blur and cube-uv programs), outside the sliced warm-up
+          const add = renderer.info.programs.slice(n0).map(p => `${p.name || progInfo(p).type}`).join(', ');
+          console.log(`[film warm] colony build chunk ${k} ${ctx}: ${(performance.now() - t0).toFixed(0)} ms, +${renderer.info.programs.length - n0} programs${add ? ' (' + add + ')' : ''}`);
+        }
+        if (fin) break; if (near) await hop();
+      }
+      if (!dead) warmColony();
+    };
+    quiet();
   }
   // boot idle: start every download the later beats need (decoded + uploaded on arrival), then the colony build
   // boot idle also hangs the Cyber Shroud on the Austin yard machines (high tier: on the low tier they are a few px), one machine per idle slot
@@ -747,7 +796,7 @@ export function createFilm({ THREE, host, section, scenes, sol, quality, files }
   let shroudP = null;
   const rtWarm = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }); // the scene pass also draws into a half-float target, so program keys match
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const PARALLEL = PAR_OK && renderer.extensions.has('KHR_parallel_shader_compile'), NOOP = new THREE.Object3D();
+  const PARALLEL = PAR_NOW, NOOP = new THREE.Object3D();
   // PARALLEL (Chrome, Safari): compileAsync, as it always was. renderer.compile(root, cam, scene) gathers lights from the scene and again from root: with
   // root already in the scene, every light under it counts twice (the site's 2 work lights -> 4, the colony's fire light -> 2) and the programs compile
   // for a light count that is never drawn. root is lifted out of its parent's child list for the synchronous gather, so the counts match the real draw
@@ -770,24 +819,78 @@ export function createFilm({ THREE, host, section, scenes, sol, quality, files }
   const drawables = roots => { const out = []; for (const r of roots) r.traverse(o => { if (o.material) out.push(o); }); return out; };
   // leaves: drawables to compile; enter(fn) runs fn with the world set up as the real draw sees it and puts everything back before it returns, so every
   // yield leaves the scene exactly as the live loop expects (before film.ready the loop is not running; warmColony runs after it, with the film possibly on screen)
-  async function compileSliced(label, leaves, enter, one = leaf => renderer.compile(leaf, cam, scene)) {
-    const t0 = performance.now(), progs = new Set(); let i = 0, longest = 0;
-    while (i < leaves.length && !dead) {
-      const s0 = performance.now();
-      enter(() => {
-        do for (const m of one(leaves[i++])) { const p = renderer.properties.get(m).currentProgram; if (p) { p.getUniforms(); progs.add(p.cacheKey); } }
-        while (i < leaves.length && performance.now() - s0 < SLICE_MS);
-      });
-      longest = Math.max(longest, performance.now() - s0);
-      if (i < leaves.length) await hop();
+  // ?ffcheap=1: same maths, nothing for the HLSL compiler to unroll. D3D unrolls every constant-bound loop, and a nested march or an octave loop called many times becomes
+  // thousands of statements (see test/dump-glsl.mjs). The bound becomes min(N, uLoopCap) with uLoopCap a uniform (4096): the same result, a real loop in the program.
+  // Only the film's own shader strings are touched (three's chunks are still unexpanded #include lines at this point). Program keys keep their old part, so sharing is unchanged.
+  const LOOPCAP = { value: 4096 }, capSrc = src => src.replace(/for\s*\(\s*int\s+(\w+)\s*=\s*(-?\d+)\s*;\s*\1\s*(<=|<)\s*(\d+)\s*;/g, (m, v, a, op, b) => (+b - +a + (op === '<=' ? 1 : 0) >= 3 ? `for (int ${v} = ${a}; ${v} ${op} min(${b}, uLoopCap);` : m));
+  const capped = new WeakSet();
+  function cheapen(m) {
+    if (!CHEAP || !m || capped.has(m) || m.isRawShaderMaterial || !(m.isShaderMaterial || m.isMeshStandardMaterial)) return; capped.add(m);
+    if (m.onBeforeCompile === THREE.Material.prototype.onBeforeCompile) { // a plain ShaderMaterial: its own source, before its first compile
+      if (!m.isShaderMaterial) return;
+      const f = capSrc(m.fragmentShader); if (f !== m.fragmentShader) { m.fragmentShader = 'uniform int uLoopCap;\n' + f; m.uniforms.uLoopCap = LOOPCAP; }
+    } else { // a material with an onBeforeCompile patch: rewrite what the patch produced, keep the old program key
+      const was = m.onBeforeCompile, key = m.customProgramCacheKey();
+      m.onBeforeCompile = (sh, r) => { was.call(m, sh, r); const f = capSrc(sh.fragmentShader); if (f !== sh.fragmentShader) { sh.fragmentShader = 'uniform int uLoopCap;\n' + f; sh.uniforms.uLoopCap = LOOPCAP; } };
+      m.customProgramCacheKey = () => key + '|cap';
     }
-    if (GOV_LOG) console.log(`[film warm] ${label}: ${progs.size} programs, ${leaves.length} leaves, ${(performance.now() - t0).toFixed(0)} ms, longest slice ${longest.toFixed(0)} ms`);
+  }
+  // ---- names, and (?gov=log only) which programs are slow. Material names are free: the program cache key never reads one (it only lands in #define SHADER_NAME),
+  // so naming every material that reaches a warm-up changes no program. Everything that builds a string below is behind GOV_LOG.
+  const objLabel = o => { if (o.name) return o.name; for (let p = o.parent, d = 0; p && d < 8; p = p.parent, d++) if (p.name) return p.name + '>' + o.type; return o.type; };
+  const onScreen = () => { const r = host.getBoundingClientRect(); return r.bottom > 0 && r.top < (innerHeight || 1); }; // the sticky canvas is in view
+  const KEEP = /^(USE_|DOUBLE_SIDED|FLAT_SHADED|FLIP_SIDED|DEPTH_PACKING|TONE_MAPPING|ALPHATEST|ALPHAHASH|PREMULTIPLIED|OPAQUE|SHADOWMAP_TYPE_)/;
+  // the short, stable description of a program for the log: type, lights and shadow lookups, the distinguishing defines, source size
+  function progInfo(p, m) {
+    const gl = renderer.getContext(), f = gl.getShaderSource(p.fragmentShader) || '', v = gl.getShaderSource(p.vertexShader) || '', d = [];
+    for (const l of (v + '\n' + f).split('\n')) { const k = /^#define ([A-Z][A-Z0-9_]*)\s*(\S*)\s*$/.exec(l); if (k && KEEP.test(k[1])) { const t = k[1].replace(/^USE_/, '').replace(/^SHADOWMAP_TYPE_/, 'shadow:').toLowerCase(); if (!d.includes(t)) d.push(t); } }
+    if (m && m.defines) for (const k in m.defines) d.push(k + '=' + m.defines[k]);
+    const num = re => +(re.exec(f) || [0, 0])[1], dl = num(/uniform DirectionalLight directionalLights\[ (\d+) \]/), pl = num(/uniform PointLight pointLights\[ (\d+) \]/), hl = num(/uniform HemisphereLight hemisphereLights\[ (\d+) \]/), ds = num(/uniform sampler2D directionalShadowMap\[ (\d+) \]/);
+    if (dl) d.push('dir' + dl); if (pl) d.push('pt' + pl); if (hl) d.push('hemi' + hl); if (ds) d.push('dirshadow' + ds);
+    const type = /#define SHADER_TYPE (\w+)/.exec(f)?.[1] || (m && m.type) || '?';
+    return { type, defs: d.join(' ').slice(0, 110), lines: f.split('\n').length, loops: (f.match(/\bfor\s*\(/g) || []).length };
+  }
+  const warmQA = GOV_LOG ? [] : null; // ?gov=log: every slice / build chunk start { label, t, since (ms since the last input), idle (waited for quiet) }, for test/check-idle.mjs (film.warmSlices)
+  // one warm-up phase: when it started (ms since navigation start), whether the film's canvas was in view and whether the user had scrolled in the last 500 ms, per slice
+  function warmLog(label) {
+    const t = performance.now(), on = onScreen(), sc = t - lastIn < 500;
+    console.log(`[film warm] ${label} start ${t.toFixed(0)} ms  canvas ${on ? 'on' : 'off'} screen  scrolled-500ms ${sc ? 'yes' : 'no'}`);
+    return { label, slices: [], inScroll: 0, onScr: 0 };
+  }
+  function warmLogEnd(L) { // the ranked lines, after the phase line
+    L.slices.sort((a, b) => b.ms - a.ms);
+    for (const sl of L.slices.slice(0, 6)) {
+      const it = sl.items.reduce((a, b) => (b.ms > a.ms ? b : a)), inf = it.p ? progInfo(it.p, it.m) : null, mn = it.m ? (it.m.name || '-') : '-';
+      console.log(`[film warm] ${L.label} slow ${sl.ms.toFixed(0)} ms  ${mn} (${inf ? inf.type : it.m ? it.m.type : '?'})${it.o && !mn.includes(objLabel(it.o)) ? ' obj=' + objLabel(it.o) : ''}${sl.items.length > 1 ? ' +' + (sl.items.length - 1) + ' leaves' : ''}${it.fresh ? '' : ' (no new program)'}  ${inf ? inf.defs + '  frag ' + inf.lines + ' lines ' + inf.loops + ' loops' : ''}`);
+    }
+  }
+  // the loop: slices of up to SLICE_MS, a yield between them. idle: each slice waits for quiet and an idle slot (idleTurn) until the fallback applies
+  async function compileSliced(label, leaves, enter, one = leaf => renderer.compile(leaf, cam, scene), { idle = false, info = leaf => ({ o: leaf, m: leaf.material }) } = {}) {
+    const t0 = performance.now(), progs = new Set(), p0 = renderer.info.programs.length; let i = 0, longest = 0, nSl = 0, scrolled = 0, viewed = 0;
+    for (const leaf of leaves) { const k = info(leaf); for (const m of Array.isArray(k.m) ? k.m : k.m ? [k.m] : []) { if (!m.name) m.name = label + '.' + (k.o ? objLabel(k.o) : 'fullscreen'); cheapen(m); } }
+    const L = GOV_LOG ? warmLog(label) : null;
+    while (i < leaves.length && !dead) {
+      let calm = false; if (idle) { calm = await idleTurn(); if (dead) break; }
+      const s0 = performance.now(), sl = L && { ms: 0, items: [] }; nSl++;
+      if (L) { if (s0 - lastIn < 500) scrolled++; if (onScreen()) viewed++; warmQA.push({ label, t: s0, since: s0 - lastIn, idle: calm }); }
+      enter(() => {
+        do {
+          const leaf = leaves[i++], l0 = L ? performance.now() : 0, n0 = L ? renderer.info.programs.length : 0; let first = null;
+          for (const m of one(leaf)) { const p = renderer.properties.get(m).currentProgram; if (p) { p.getUniforms(); progs.add(p.cacheKey); if (L && !first && renderer.info.programs.length > n0) first = { p, m }; } }
+          if (L) { const k = info(leaf); sl.items.push({ o: k.o, m: first ? first.m : k.m, p: first ? first.p : null, fresh: !!first, ms: performance.now() - l0 }); }
+        } while (i < leaves.length && performance.now() - s0 < SLICE_MS);
+      });
+      const ms = performance.now() - s0; longest = Math.max(longest, ms); gov.warm();
+      if (L) { sl.ms = ms; L.slices.push(sl); }
+      if (i < leaves.length && !calm) await hop(); // the idle path yields in its next idleTurn; the fallback hops, as it always did
+    }
+    if (GOV_LOG) { console.log(`[film warm] ${label}: ${progs.size} programs (${renderer.info.programs.length - p0} compiled new), ${leaves.length} leaves, ${(performance.now() - t0).toFixed(0)} ms, longest slice ${longest.toFixed(0)} ms, ${nSl} slices, ${scrolled} started within 500 ms of input, ${viewed} with the canvas in view${idle ? ', idle-gated' : ''}`); warmLogEnd(L); }
   }
   const spaceRoots = () => [...spaceMeshes, sunCore, ...(sky ? [sky.group] : []), ...planets.entryRoots()];
   // run fn with exactly one world shown, as the loop shows it in that mode. Only site.group holds lights, so its visibility sets the light count in the program keys.
   function inWorld(w, fn) {
-    const roots = [site.group, colonyGroup, ...spaceRoots()], vis = roots.map(o => o.visible), rt = renderer.getRenderTarget();
-    site.group.visible = w === 'site'; colonyGroup.visible = w === 'colony'; for (const o of spaceRoots()) o.visible = w === 'space';
+    const roots = [site.group, colonyGroup, spaceLamp, ...spaceRoots()], vis = roots.map(o => o.visible), rt = renderer.getRenderTarget();
+    site.group.visible = w === 'site'; colonyGroup.visible = w === 'colony'; spaceLamp.visible = w === 'space'; for (const o of spaceRoots()) o.visible = w === 'space';
     renderer.setRenderTarget(rtWarm);
     try { return fn(); } finally {
       roots.forEach((o, i) => (o.visible = vis[i])); renderer.setRenderTarget(rt);
@@ -821,10 +924,13 @@ export function createFilm({ THREE, host, section, scenes, sol, quality, files }
     await compileSliced('post', [...rec.values()], fn => { const rt = renderer.getRenderTarget(); try { fn(); } finally { renderer.setRenderTarget(rt); } }, r => {
       const keep = r.obj.material; r.obj.material = r.m; renderer.setRenderTarget(r.rt);
       try { return renderer.compile(r.obj, cam); } finally { r.obj.material = keep; }
-    });
+    }, { info: r => ({ o: null, m: r.m }) });
   }
-  // ?gov=log: how long a warm-up step ran as one task
-  const timed = (label, fn) => { const t0 = performance.now(), n0 = renderer.info.programs.length; fn(); if (GOV_LOG) console.log(`[film warm] ${label}: ${(performance.now() - t0).toFixed(0)} ms, +${renderer.info.programs.length - n0} programs`); };
+  // ?gov=log: how long a warm-up step ran as one task, and the programs it added (one draw compiles several: no per-program time, but the names)
+  const timed = (label, fn) => {
+    const t0 = performance.now(), n0 = renderer.info.programs.length, L = GOV_LOG ? warmLog(label) : null; fn(); gov.warm();
+    if (GOV_LOG) { console.log(`[film warm] ${label}: ${(performance.now() - t0).toFixed(0)} ms, +${renderer.info.programs.length - n0} programs`); for (const p of renderer.info.programs.slice(n0)) { const i = progInfo(p); console.log(`[film warm] ${label} new  ${p.name || '-'} (${i.type})  ${i.defs}  frag ${i.lines} lines ${i.loops} loops`); } }
+  };
   async function precompile() {
     await skyP;
     if (PARALLEL) {
@@ -843,6 +949,7 @@ export function createFilm({ THREE, host, section, scenes, sol, quality, files }
     if (!PARALLEL) { await hop(); await warmPostSliced(); await hop(); if (dead) return; }
     timed('post.warm', () => post.warm({ fx: HIGH })); // AO + trails only ever run on the high tier (and only on the lot)
   }
+  let colonyWarmed = false; // QA: the colony's programs and its throwaway draw are done
   async function warmColony() {
     if (dead) return;
     // build(0) hides most of the city, the ships and the life; queue every program with everything shown
@@ -851,9 +958,11 @@ export function createFilm({ THREE, host, section, scenes, sol, quality, files }
       try { return fn(); } finally { for (const [o, v] of vis) o.visible = v; }
     });
     if (PARALLEL) { let job; showAll(() => { job = Promise.all([compileIn(colonyGroup), ...planets.entryRoots().map(compileIn)]); }); await Promise.race([job, wait(1500)]); }
-    else await compileSliced('colony', drawables([colonyGroup, ...planets.entryRoots()]), showAll); // one world visit per slice: the film may be on screen between slices
+    else await compileSliced('colony', drawables([colonyGroup, ...planets.entryRoots()]), showAll, undefined, { idle: true }); // one world visit per slice: the film may be on screen between slices; each slice waits for quiet
     await new Promise(r => ric(r, BUILD_WAIT)); // the throwaway draw (shadow + depth programs, first uploads) also waits for an idle slot
+    if (!PARALLEL && !dead) await idleTurn(); // and, without parallel compile, for quiet
     if (!dead && lastMode !== 'colony') timed('throwaway colony', () => throwaway('colony'));
+    colonyWarmed = true;
   }
 
   // ================================================================ lifecycle
@@ -907,6 +1016,8 @@ export function createFilm({ THREE, host, section, scenes, sol, quality, files }
   const loop = now => { raf = requestAnimationFrame(loop); if (drive) { drive(); return; } const dt = lastT ? (now - lastT) / 1000 : 1 / 60; lastT = now; step(dt); };
   const api = {
     ready: readyP, canvas, renderer, post, scene, cam, aircraft, flight, perf: gov,
+    get warmed() { return colonyWarmed; },
+    get warmSlices() { return warmQA; }, // ?gov=log only (null otherwise): the start of every warm-up slice and build chunk, QA
     get shrouds() { return shroudP; }, // QA: resolves to { machines, tris } once every yard machine carries its Cyber Shroud
     // start(true): the page drives frames through step(dt) (gsap.ticker); otherwise the film runs its own rAF loop
     start(external = false, fn = null) { if (running) return; running = true; ext = external; drive = fn; snapNext = true; lastT = 0; if (!external) raf = requestAnimationFrame(loop); }, // the clock resumes where it stopped
@@ -928,7 +1039,7 @@ export function createFilm({ THREE, host, section, scenes, sol, quality, files }
       dof: { k: dofK.k, maxblur: dofK.mb, focus: postArg.focus }, g: +gS.toFixed(4), gL: +gL.toFixed(4), over: +over.toFixed(4), edge: +edge.k.toFixed(3), end: +endK(S, END_S).toFixed(4), overlap, seam: seamCol && seamCol.map(v => +v.toFixed(3)), perf: { level: gov.level, ceil: gov.ceil, p90: gov.state.p90, gpu: gov.state.gpu, capped: gov.state.capped, steps: gov.state.steps, pr: renderer.getPixelRatio(), post: post.getQuality(), shadow: sunLight.shadow.mapSize.x, every: shadowEvery, keep: partKeep }, mars: { star: marsStar.visible ? +starU.uI.value.toFixed(3) : 0, disc: planets.mars.visible },
       site: s < 1 ? { hour: +AC.hour.toFixed(2), g: +AC.g.toFixed(3), dist: Math.round(AC.dist), world: AC.world, exp: +renderer.toneMappingExposure.toFixed(3) } : null }; },
     dispose() {
-      dead = true; this.stop(); ro && ro.disconnect(); removeEventListener('mousemove', onMove); touchMq.removeEventListener?.('change', onTouchMq); removeEventListener('load', relayout);
+      dead = true; this.stop(); ro && ro.disconnect(); removeEventListener('mousemove', onMove); touchMq.removeEventListener?.('change', onTouchMq); removeEventListener('load', relayout); for (const e of IN_EVTS) removeEventListener(e, markIn, { capture: true }); nearNow();
       for (const k of ['Ls', 'Rs']) if (tG && tG[k]) tG[k].style.transform = '';
       aircraft.dispose();
       scene.traverse(o => { if (o.geometry) o.geometry.dispose(); });
