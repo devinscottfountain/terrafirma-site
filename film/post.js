@@ -12,6 +12,19 @@ import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
 const FS_VERT = `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }`;
+// NaN guard for HDR taps: any NaN channel zeroes the pixel, everything else is capped at 6e4 (+Inf -> 6e4 as before). Written on the bits, not with isnan():
+// D3D's HLSL compiler (Firefox on Windows) assumes finite maths, warns "isnan() may not be necessary" (X3577) once per unrolled use, and is free to fold the test
+// away. NaN is the one pattern with every exponent bit set and a non-zero mantissa: a bit test no float optimisation can reason about. Same result as the
+// isnan() form on every finite and infinite input (test/check-nan.mjs). GLSL ES 3.00 (floatBitsToUint, uvec3): every ShaderMaterial here is WebGL2.
+export const SAN_GLSL = 'vec3 san(vec3 c){ return any(greaterThan(floatBitsToUint(c) & uvec3(0x7fffffffu), uvec3(0x7f800000u))) ? vec3(0.) : min(c,vec3(6e4)); }';
+// Explicit zero fill of render targets that a pass samples before anything wrote them (the TAA history on its first frame, the 1x1 exposure state). An unwritten
+// texture reads as zero by spec, so the picture does not change; the browser used to clear it lazily on the first sample ("Tex image TEXTURE_2D level 0 is incurring
+// lazy initialization", Windows). One tiny clear each, at allocation (find-lazy: test/find-lazy.mjs lists any other).
+function zeroRT(THREE, r, targets) {
+  const prev = r.getRenderTarget(), col = r.getClearColor(new THREE.Color()), a = r.getClearAlpha();
+  r.setClearColor(0x000000, 0);
+  try { for (const t of targets) if (t) { r.setRenderTarget(t); r.clear(true, false, false); } } finally { r.setRenderTarget(prev); r.setClearColor(col, a); }
+}
 
 export function createPost({ THREE, renderer, scene, cam, cine = true, low = false }) {
   const pr = renderer.getPixelRatio(), size = renderer.getSize(new THREE.Vector2());
@@ -227,12 +240,13 @@ export function createPost({ THREE, renderer, scene, cam, cine = true, low = fal
     alloc() {
       const mk = (w, h, filt, col = true) => { const t = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: filt, magFilter: filt }); return col ? hdr(t) : t; };
       const hw = Math.max(1, this.w >> 1), hh = Math.max(1, this.h >> 1);
-      if ((trails.enabled || this.taa) && !this.hist) { this.hist = [mk(this.w, this.h, THREE.LinearFilter), mk(this.w, this.h, THREE.LinearFilter)]; this.histOk = false; }
+      if ((trails.enabled || this.taa) && !this.hist) { this.hist = [mk(this.w, this.h, THREE.LinearFilter), mk(this.w, this.h, THREE.LinearFilter)]; this.histOk = false; this.zeroHist = true; }
       if (ao.enabled && !this.aoA) { this.aoA = mk(hw, hh, THREE.NearestFilter, false); this.aoB = mk(hw, hh, THREE.NearestFilter, false); }
       if (ao.enabled && (trails.enabled || this.taa || this.blur) && !this.tmp) this.tmp = mk(this.w, this.h, THREE.LinearFilter);
     }
     render(r, write) {
       this.alloc();
+      if (this.zeroHist && this.hist) { zeroRT(THREE, r, this.hist); this.zeroHist = false; }
       const depth = scenePass.rt.depthTexture; let src = scenePass.rt.texture, done = false;
       const near = cam.near, far = cam.far, last = !trails.enabled && !this.taa && !this.blur;
       this.outTex = write ? write.texture : null;
@@ -273,6 +287,7 @@ export function createPost({ THREE, renderer, scene, cam, cine = true, low = fal
       this.w = w; this.h = h; this.u.res.value.set(w, h); this.uT.res.value.set(w, h); this.uAO.res.value.set(w, h);
       const hw = Math.max(1, w >> 1), hh = Math.max(1, h >> 1); this.uAOB.hres.value.set(hw, hh); this.uAOC.hres.value.set(hw, hh);
       for (const t of [this.tmp, ...(this.hist || [])]) t && t.setSize(w, h);
+      if (this.hist) this.zeroHist = true; // a resized target is new storage again
       for (const t of [this.aoA, this.aoB]) t && t.setSize(hw, hh);
       if (this.mTaa) this.mTaa.uniforms.res.value.set(w, h);
       this.histOk = false;
@@ -361,6 +376,7 @@ export function createPost({ THREE, renderer, scene, cam, cine = true, low = fal
     }
     pass(r, mat, target) { this.fsQuad.material = mat; r.setRenderTarget(target); this.fsQuad.render(r); }
     render(r, write, read) {
+      if (!this.zeroed) { this.zeroed = true; zeroRT(THREE, r, [this.sA, this.sB]); } // the adapt pass reads the state before it ever wrote it
       // keep tone-map defines in sync with the renderer, like OutputPass does
       if (this._cs !== r.outputColorSpace || this._tm !== r.toneMapping) {
         this._cs = r.outputColorSpace; this._tm = r.toneMapping; const d = {};
@@ -597,7 +613,8 @@ function createCine({ THREE, renderer, cam, composer, scenePass, mbPass, dof, to
   for (let i = 0; i < 5; i++) { rtT.push(mk()); rtL.push(mk()); }
   const mPre = mat(`
     uniform sampler2D tSrc; uniform vec2 uTexel; uniform float uThr, uKnee; varying vec2 vUv;
-    vec3 tap(vec2 o){ vec3 c=texture2D(tSrc,vUv+o*uTexel).rgb; return any(isnan(c)) ? vec3(0.) : min(c,vec3(6e4)); }
+    ${SAN_GLSL}
+    vec3 tap(vec2 o){ return san(texture2D(tSrc,vUv+o*uTexel).rgb); }
     float lum(vec3 c){ return dot(c,vec3(.2126,.7152,.0722)); }
     void main(){
       vec3 a=tap(vec2(-1,-1)), b=tap(vec2(1,-1)), c=tap(vec2(-1,1)), e=tap(vec2(1,1));
@@ -634,7 +651,7 @@ function createCine({ THREE, renderer, cam, composer, scenePass, mbPass, dof, to
     uniform float valid, wStill, wMove; varying vec2 vUv;
     vec3 yc(vec3 c){ return vec3(dot(c,vec3(.25,.5,.25)), dot(c,vec3(.5,0.,-.5)), dot(c,vec3(-.25,.5,-.25))); }
     vec3 rgb(vec3 y){ return vec3(y.x+y.y-y.z, y.x+y.z, y.x-y.y-y.z); }
-    vec3 san(vec3 c){ return any(isnan(c)) ? vec3(0.) : min(c,vec3(6e4)); }
+    ${SAN_GLSL}
     vec3 histCR(vec2 uv){ // 5-tap Catmull-Rom: keeps static detail sharp under constant resampling
       vec2 sp=uv*res, tp=floor(sp-.5)+.5, f=sp-tp;
       vec2 w0=f*(-.5+f*(1.-.5*f)), w1=1.+f*f*(-2.5+1.5*f), w2=f*(.5+f*(2.-1.5*f)), w3=f*f*(-.5+.5*f);
@@ -677,6 +694,7 @@ function createCine({ THREE, renderer, cam, composer, scenePass, mbPass, dof, to
   const TONE_UNI = `uniform sampler2D tDiffuse, tExp, tB0, tB1, tB2, tB3, tB4, tS, tDirt; uniform vec4 uBw; uniform float uBw4, uBloom, uStreak, uFlash, uDirt; uniform vec3 uSTint;
     uniform float uDial, uExpK, uCon, uSat, uLift, uGam, uGain; uniform vec3 uWB;`;
   const TONE_FN = `
+    ${SAN_GLSL}
     // dial grade on display values: lift raises the blacks, gain scales, uGam = 1/gamma, contrast about mid grey, then saturation
     vec3 dialGrade(vec3 o){
       o=max((o+uLift*(1.-o))*uGain,0.);
@@ -685,7 +703,7 @@ function createCine({ THREE, renderer, cam, composer, scenePass, mbPass, dof, to
       float l=dot(o,vec3(.2126,.7152,.0722)); o=max(mix(vec3(l),o,uSat),0.);
       return clamp(o,0.,1.); }
     vec3 toneAt(vec2 uv){
-      vec3 c=texture2D(tDiffuse,uv).rgb; c=any(isnan(c)) ? vec3(0.) : min(c,vec3(6e4));
+      vec3 c=san(texture2D(tDiffuse,uv).rgb);
       vec3 b=texture2D(tB0,uv).rgb*uBw.x+texture2D(tB1,uv).rgb*uBw.y+texture2D(tB2,uv).rgb*uBw.z+texture2D(tB3,uv).rgb*uBw.w+texture2D(tB4,uv).rgb*uBw4;
       float f2=uFlash*uFlash;
       c+=b*(uBloom+2.5*uFlash);                                       // the flash is the lens flooding: bloom swells first

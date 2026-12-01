@@ -7,6 +7,9 @@
 //   ?hz=N     frame rate ceiling for the footer and the Mission scene (default: the display rate). ?hz=60 on a 120 / 144 / 160 Hz display
 //             halves their GPU work; both move well under a pixel per frame at rest. Use pacer(HZ) in a loop to honour it.
 //   ?par=0    treat KHR_parallel_shader_compile as missing in any browser: the film and the footer take the Firefox path (sliced blocking compile), for testing it in Chrome
+//   ?ffcheap=1|2  cheaper-to-compile shader variants, only where KHR_parallel_shader_compile is missing (Firefox, or ?par=0); off by default so the owner can A/B them.
+//                 1 = same maths, no unrolling: every constant-bound loop of 3 or more steps in the film's own shaders gets a bound the HLSL compiler cannot see through (picture identical)
+//                 2 = 1 plus visible cuts: hard-edged (basic) shadow maps in place of the 16-tap soft PCF, 4 terrain noise octaves in place of 5
 // (?perf=off|0..5|log still works on the film governor; ?film=0 ?sol=0 ?foot=0 switch a scene off, e.g. ?sol=0&foot=0 leaves one live context.)
 const qs = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
 const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
@@ -16,6 +19,7 @@ export const FF = ff === '1' ? true : ff === '0' ? false : /Firefox\//.test(ua) 
 const g = qs.get('gov');
 export const GOV_OFF = g === '0', GOV_LOG = g === 'log';
 export const PAR_OK = qs.get('par') !== '0';   // false: ignore the parallel-compile extension even where it exists (QA of the Firefox path)
+export const FFCHEAP = Math.max(0, Math.min(2, Math.floor(+qs.get('ffcheap')) || 0));   // 0 off, 1 same picture, 2 visible cuts too; film.js and colony.js only honour it where KHR_parallel_shader_compile is missing
 export const MSAA = (() => { const n = num('msaa', 0, 4); return n == null ? null : n >= 4 ? 4 : n >= 2 ? 2 : 0; })();   // null = the scene's own default
 export const POST_MAX = num('post', 0, 3);                                                                              // null = no ceiling
 export const DPR_MAX = num('dpr', 0.5, 4) ?? Infinity;
