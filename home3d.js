@@ -104,7 +104,7 @@ if (!bail) {
   const quality = pickQuality();
 
   // The page script fires tf:solutions on load, possibly before this module is evaluated: read the active tab as a fallback.
-  const sel = root.querySelector('[data-tabs="solutions"] [data-tab][aria-selected="true"], [data-tabs="solutions"] [data-tab].w--current');
+  const sel = root.querySelector('[data-tabs="solutions"] [data-tab][aria-expanded="true"], [data-tabs="solutions"] [data-tab][aria-selected="true"], [data-tabs="solutions"] [data-tab].w--current');   // the open card (aria-expanded) is the page's default tab
   if (sel && sel.dataset.tab in MODES) wantMode = MODES[sel.dataset.tab];
 
   // tab clicks: remember the mode now, apply it when the scene exists (instant while off screen, tweened while visible)
