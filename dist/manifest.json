@@ -5,7 +5,7 @@
     "static": [],
     "dynamic": [
       {
-        "file": "chunks/mount-REFME5JU.js",
+        "file": "chunks/mount-VPCNHLOK.js",
         "bytes": 4855
       },
       {
@@ -25,20 +25,8 @@
         "bytes": 7457
       },
       {
-        "file": "chunks/film-AUTRZLGW.js",
-        "bytes": 342152
-      },
-      {
-        "file": "chunks/chunk-76JC7EWI.js",
-        "bytes": 3228
-      },
-      {
-        "file": "chunks/chunk-66YI4ZCE.js",
-        "bytes": 22697
-      },
-      {
-        "file": "chunks/chunk-WLWJNQFC.js",
-        "bytes": 708
+        "file": "chunks/film-NSW2AVO6.js",
+        "bytes": 344343
       },
       {
         "file": "chunks/chunk-QFJDWQMK.js",
@@ -49,8 +37,20 @@
         "bytes": 6027
       },
       {
+        "file": "chunks/chunk-76JC7EWI.js",
+        "bytes": 3228
+      },
+      {
         "file": "chunks/chunk-4CI7YULG.js",
         "bytes": 819
+      },
+      {
+        "file": "chunks/chunk-JBFL6SLS.js",
+        "bytes": 22697
+      },
+      {
+        "file": "chunks/chunk-O7DZNIV5.js",
+        "bytes": 805
       },
       {
         "file": "chunks/chunk-UHDMM4V2.js",
@@ -59,6 +59,10 @@
       {
         "file": "chunks/chunk-IPFIGNCI.js",
         "bytes": 6517
+      },
+      {
+        "file": "chunks/ffbench-V3LVOL5L.js",
+        "bytes": 16968
       },
       {
         "file": "chunks/foot-model-kit-W4SB7ESC.js",
@@ -97,7 +101,7 @@
         "bytes": 32186
       },
       {
-        "file": "chunks/solutions-B6PSDAJB.js",
+        "file": "chunks/solutions-ATHWWALR.js",
         "bytes": 264606
       }
     ]
@@ -121,7 +125,7 @@
     ],
     "dynamic": [
       {
-        "file": "chunks/mission3d-6SUNDHAN.js",
+        "file": "chunks/mission3d-53MG5WOX.js",
         "bytes": 25001
       },
       {
@@ -141,8 +145,8 @@
         "bytes": 2090
       },
       {
-        "file": "chunks/chunk-WLWJNQFC.js",
-        "bytes": 708
+        "file": "chunks/chunk-O7DZNIV5.js",
+        "bytes": 805
       },
       {
         "file": "chunks/meshopt_decoder.module-ALZ54NRV.js",
@@ -153,11 +157,11 @@
         "bytes": 44867
       },
       {
-        "file": "chunks/footer3d-FPRXTSYN.js",
+        "file": "chunks/footer3d-OP4Z7HZ6.js",
         "bytes": 164
       },
       {
-        "file": "chunks/chunk-66YI4ZCE.js",
+        "file": "chunks/chunk-JBFL6SLS.js",
         "bytes": 22697
       },
       {
