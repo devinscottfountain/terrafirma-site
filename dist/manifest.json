@@ -1,12 +1,12 @@
 {
   "home3d.js": {
     "file": "home3d.js",
-    "bytes": 4845,
+    "bytes": 5302,
     "static": [],
     "dynamic": [
       {
-        "file": "chunks/mount-JKMQRCT6.js",
-        "bytes": 4827
+        "file": "chunks/mount-UFGAD3IZ.js",
+        "bytes": 4855
       },
       {
         "file": "chunks/chunk-GZLHJ37Q.js",
@@ -17,19 +17,23 @@
         "bytes": 106
       },
       {
-        "file": "chunks/dial-YHPZ246O.js",
-        "bytes": 7429
+        "file": "chunks/chunk-VC46IEJQ.js",
+        "bytes": 106
       },
       {
-        "file": "chunks/film-BMNLQW5Q.js",
-        "bytes": 331837
+        "file": "chunks/dial-BQO3NY7Q.js",
+        "bytes": 7457
+      },
+      {
+        "file": "chunks/film-ON5HEYVX.js",
+        "bytes": 331865
       },
       {
         "file": "chunks/chunk-76JC7EWI.js",
         "bytes": 3228
       },
       {
-        "file": "chunks/chunk-L5JUQB5S.js",
+        "file": "chunks/chunk-RIHXCPB6.js",
         "bytes": 22697
       },
       {
@@ -49,7 +53,7 @@
         "bytes": 819
       },
       {
-        "file": "chunks/chunk-M5U4GD3X.js",
+        "file": "chunks/chunk-UHDMM4V2.js",
         "bytes": 2090
       },
       {
@@ -57,50 +61,50 @@
         "bytes": 6517
       },
       {
-        "file": "chunks/foot-model-kit-OAHIXROD.js",
-        "bytes": 326
+        "file": "chunks/foot-model-kit-W4SB7ESC.js",
+        "bytes": 354
       },
       {
-        "file": "chunks/foot-model-starship-NEVPLWKG.js",
-        "bytes": 184
+        "file": "chunks/foot-model-starship-YAY5VX4O.js",
+        "bytes": 212
       },
       {
         "file": "chunks/chunk-XOKNSYMG.js",
         "bytes": 4948
       },
       {
-        "file": "chunks/rockets-NJ46RRYQ.js",
-        "bytes": 23934
+        "file": "chunks/rockets-UFHSZPE3.js",
+        "bytes": 23962
       },
       {
-        "file": "chunks/meshopt_decoder.module-W4SD2QBE.js",
-        "bytes": 22421
+        "file": "chunks/meshopt_decoder.module-ALZ54NRV.js",
+        "bytes": 22449
       },
       {
-        "file": "chunks/GLTFLoader-NAYSNYV2.js",
-        "bytes": 44839
+        "file": "chunks/GLTFLoader-2QVFMDVD.js",
+        "bytes": 44867
       },
       {
-        "file": "chunks/foot-tex-PXDMWWA5.js",
-        "bytes": 4936
+        "file": "chunks/foot-tex-45W7KPVN.js",
+        "bytes": 4964
       },
       {
-        "file": "chunks/RGBELoader-HX6HNSAL.js",
-        "bytes": 3511
+        "file": "chunks/RGBELoader-IHPGKIBB.js",
+        "bytes": 3539
       },
       {
-        "file": "chunks/foot-model-CUFJHQLA.js",
-        "bytes": 32158
+        "file": "chunks/foot-model-3MV3L33V.js",
+        "bytes": 32186
       },
       {
-        "file": "chunks/solutions-IKWLZX3T.js",
-        "bytes": 199479
+        "file": "chunks/solutions-3VDSSBS5.js",
+        "bytes": 258484
       }
     ]
   },
   "careers.js": {
     "file": "careers.js",
-    "bytes": 6166,
+    "bytes": 6201,
     "static": [
       {
         "file": "chunks/chunk-GZLHJ37Q.js",
@@ -109,12 +113,16 @@
       {
         "file": "chunks/chunk-FCTCDFK5.js",
         "bytes": 106
+      },
+      {
+        "file": "chunks/chunk-VC46IEJQ.js",
+        "bytes": 106
       }
     ],
     "dynamic": [
       {
-        "file": "chunks/mission3d-M4AT4CFZ.js",
-        "bytes": 24973
+        "file": "chunks/mission3d-QHCPPWUN.js",
+        "bytes": 25001
       },
       {
         "file": "chunks/chunk-XLAB3GI6.js",
@@ -129,7 +137,7 @@
         "bytes": 819
       },
       {
-        "file": "chunks/chunk-M5U4GD3X.js",
+        "file": "chunks/chunk-UHDMM4V2.js",
         "bytes": 2090
       },
       {
@@ -137,32 +145,32 @@
         "bytes": 644
       },
       {
-        "file": "chunks/meshopt_decoder.module-W4SD2QBE.js",
-        "bytes": 22421
+        "file": "chunks/meshopt_decoder.module-ALZ54NRV.js",
+        "bytes": 22449
       },
       {
-        "file": "chunks/GLTFLoader-NAYSNYV2.js",
-        "bytes": 44839
+        "file": "chunks/GLTFLoader-2QVFMDVD.js",
+        "bytes": 44867
       },
       {
-        "file": "chunks/footer3d-SPFRN2GN.js",
-        "bytes": 136
+        "file": "chunks/footer3d-ZEWRNW3W.js",
+        "bytes": 164
       },
       {
-        "file": "chunks/chunk-L5JUQB5S.js",
+        "file": "chunks/chunk-RIHXCPB6.js",
         "bytes": 22697
       },
       {
-        "file": "chunks/foot-tex-PXDMWWA5.js",
-        "bytes": 4936
+        "file": "chunks/foot-tex-45W7KPVN.js",
+        "bytes": 4964
       },
       {
-        "file": "chunks/RGBELoader-HX6HNSAL.js",
-        "bytes": 3511
+        "file": "chunks/RGBELoader-IHPGKIBB.js",
+        "bytes": 3539
       },
       {
-        "file": "chunks/foot-model-CUFJHQLA.js",
-        "bytes": 32158
+        "file": "chunks/foot-model-3MV3L33V.js",
+        "bytes": 32186
       },
       {
         "file": "chunks/chunk-76JC7EWI.js",
