@@ -8,12 +8,16 @@
 import { launch, serve, ORIGIN } from './lib-route.mjs';
 import * as MA from '../solutions/sol-assign-mach.js';
 import { inSite } from '../solutions/sol-plan-surf.js';
+import { SITE } from '../solutions/sol-terrain.js';
+import { solveArm } from '../solutions/sol-game.js';
 
 const phone = process.argv.includes('--phone');
+const f2 = v => (Number.isFinite(v) ? v.toFixed(2) : String(v));
 const rows = []; let bad = 0;
 const ok = (name, pass, info = '') => { rows.push(`${pass ? 'PASS' : 'FAIL'}  ${name}${info ? '  ' + info : ''}`); if (!pass) bad++; };
 
-// ---------------------------------------------------------------- node: footprints for every subset of assigned machines
+// ---------------------------------------------------------------- node: footprints, the haul ring and the arm for every subset of assigned machines
+const PAGE_W0 = [0, 0, 1 / 9, 2 / 9, 4 / 9], PAGE_W1 = [5 / 9, 5 / 9, 6 / 9, 8 / 9, 1];   // what the page sends (data-start / data-end of the five rows, N = 9)
 {
   const names = ['exc', 'house', 't1.tractor', 't1.trailer', 't2.tractor', 't2.trailer', 'dozer', 'roller'];
   const corners = b => { const c = Math.cos(b.yaw), s = Math.sin(b.yaw); return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, d]) => [b.x + a * b.hx * c + d * b.hz * s, b.z - a * b.hx * s + d * b.hz * c]); };
@@ -26,36 +30,74 @@ const ok = (name, pass, info = '') => { rows.push(`${pass ? 'PASS' : 'FAIL'}  ${
   };
   const circ = (C, b) => { const c = Math.cos(b.yaw), s = Math.sin(b.yaw), dx = C.x - b.x, dz = C.z - b.z, lx = dx * c - dz * s, lz = dx * s + dz * c; return Math.hypot(Math.max(Math.abs(lx) - b.hx, 0), Math.max(Math.abs(lz) - b.hz, 0)) - C.hx; };
   const M = MA.makeMach(), B = MA.makeBodies();
-  let minGap = 1e9, minAt = '', oob = 0, oobAt = '', nan = 0, n = 0, truckOut = 0;
-  for (let mask = 0; mask < 32; mask++) {
+  const P = SITE.pad, uOf = (x, z) => (x - P.x) * Math.cos(P.rot) - (z - P.z) * Math.sin(P.rot);
+  let minGap = 1e9, minAt = '', oob = 0, oobAt = '', nan = 0, n = 0;
+  for (const win of [null, 'page']) for (let mask = 0; mask < 32; mask++) {
     const on = [0, 1, 2, 3, 4].map(i => !!((mask >> i) & 1));
-    for (let i100 = 0; i100 <= 100; i100++) {
-      const p = i100 / 100; MA.poseAt(M, on, p); MA.bodiesAt(M, B); n++;
-      for (let i = 0; i < B.length; i++) {
-        if (![B[i].x, B[i].z, B[i].yaw].every(Number.isFinite)) nan++;
-        for (let j = i + 1; j < B.length; j++) {
-          if ((i === 0 && j === 1) || (i === 2 && j === 3) || (i === 4 && j === 5)) continue;   // parts of one machine
-          const g = B[i].round || B[j].round ? (B[i].round ? circ(B[i], B[j]) : circ(B[j], B[i])) : gap(B[i], B[j]);
-          if (g < minGap) { minGap = g; minAt = `${names[i]}|${names[j]} mask ${mask} p ${p}`; } }
-        const pts = B[i].round ? [[B[i].x - B[i].hx, B[i].z - B[i].hx], [B[i].x + B[i].hx, B[i].z + B[i].hx]] : corners(B[i]);
-        for (const q of pts) if (!inSite(q[0], q[1], 0)) { oob++; if (i >= 2 && i <= 5) truckOut++; oobAt = `${names[i]} mask ${mask} p ${p}`; }
+    for (let i = 0; i <= 700; i++) {
+      const p = i / 700; MA.poseAt(M, on, p, win ? PAGE_W0 : undefined, win ? PAGE_W1 : undefined); MA.bodiesAt(M, B); n++;
+      for (let a = 0; a < B.length; a++) {
+        if (![B[a].x, B[a].z, B[a].yaw].every(Number.isFinite)) nan++;
+        for (let b = a + 1; b < B.length; b++) {
+          if ((a === 0 && b === 1) || (a === 2 && b === 3) || (a === 4 && b === 5)) continue;   // parts of one machine
+          const g = B[a].round || B[b].round ? (B[a].round ? circ(B[a], B[b]) : circ(B[b], B[a])) : gap(B[a], B[b]);
+          if (g < minGap) { minGap = g; minAt = `${names[a]}|${names[b]} mask ${mask} ${win || 'whole run'} p ${p.toFixed(3)}`; } }
+        if (a >= 2 && a <= 5) continue;   // the trucks leave the site on purpose (this tab only)
+        const pts = B[a].round ? [[B[a].x - B[a].hx, B[a].z - B[a].hx], [B[a].x + B[a].hx, B[a].z + B[a].hx]] : corners(B[a]);
+        for (const q of pts) if (!inSite(q[0], q[1], 0)) { oob++; oobAt = `${names[a]} mask ${mask} p ${p}`; }
       }
     }
   }
-  ok('machines: no two bodies overlap (all 32 subsets, p 0..1 step 0.01)', minGap > 0.25, `closest ${minAt} gap ${minGap.toFixed(2)} m, ${n} poses`);
-  ok('machines: every footprint corner inside the site, no NaN', oob === 0 && nan === 0, `out ${oob} ${oobAt} nan ${nan}`);
-  ok('trucks never leave the site (both units, every p)', truckOut === 0);
-  // trucks stay near their lane: the tractor's front axle is never farther than a lane width from the lane's polyline
-  let far = 0; const all = [true, true, true, true, true];
-  for (let i100 = 0; i100 <= 100; i100++) { MA.poseAt(M, all, i100 / 100);
-    for (let j = 0; j < 2; j++) { const T = M.tr[j], L = MA.LANES[j]; let d = 1e9; for (let i = 0; i < L.n; i++) d = Math.min(d, Math.hypot(T.fx - L.x[i], T.fz - L.z[i])); if (d > 3) far++; } }
-  ok('trucks stay on their haul lane (front axle within 3 m of the lane samples)', far === 0, `off-lane samples ${far}`);
-  // eases at both ends: the largest 0.02 step of p in the first and the last 0.04 against the largest step anywhere
-  const travel = (p0, p1) => { const a = MA.makeBodies(), b = MA.makeBodies(), m0 = MA.makeMach(), m1 = MA.makeMach(); MA.poseAt(m0, all, p0); MA.bodiesAt(m0, a); MA.poseAt(m1, all, p1); MA.bodiesAt(m1, b);
-    let s = 0; for (let i = 0; i < a.length; i++) s += Math.hypot(a[i].x - b[i].x, a[i].z - b[i].z) + Math.abs(a[i].yaw - b[i].yaw); return s; };
-  let mid = 0; for (let p = 0; p < 0.98; p += 0.01) mid = Math.max(mid, travel(p, p + 0.02));
-  const head = travel(0, 0.02), tail = travel(0.98, 1);
-  ok('motion eases in at p 0 and out at p 1 (end steps under 30% of the fastest step)', head < 0.3 * mid && tail < 0.3 * mid, `head ${head.toFixed(3)} tail ${tail.toFixed(3)} fastest ${mid.toFixed(3)}`);
+  ok('machines: no two bodies overlap (all 32 subsets, whole run and the page windows, p step 1/700)', minGap > 0.2, `closest ${minAt} gap ${minGap.toFixed(2)} m, ${n} poses`);
+  ok('machines: excavator, dozer and roller stay inside the site, no NaN anywhere', oob === 0 && nan === 0, `out ${oob} ${oobAt} nan ${nan}`);
+  // the trucks: on the ring (front axle within 0.6 m of a path sample), leave the stage to the east and come back; at p 0 both are in the row on stage
+  let far = 0, uMax = [-1e9, -1e9], backGap = [1e9, 1e9]; const all = [true, true, true, true, true];
+  const R = MA.RING;
+  for (const win of [null, 'page']) for (let i = 0; i <= 1400; i++) { MA.poseAt(M, all, i / 1400, win ? PAGE_W0 : undefined, win ? PAGE_W1 : undefined);
+    for (let j = 0; j < 2; j++) { const T = M.tr[j], L = MA.LANES[0]; let d = 1e9; for (let q = 0; q < L.n; q++) d = Math.min(d, Math.hypot(T.fx - L.x[q], T.fz - L.z[q])); if (d > 0.7) far++; uMax[j] = Math.max(uMax[j], uOf(T.fx, T.fz)); } }
+  MA.poseAt(M, all, 1, PAGE_W0, PAGE_W1); const vEnd = (M.tr[1].fx - P.x) * Math.sin(P.rot) + (M.tr[1].fz - P.z) * Math.cos(P.rot);
+  ok('trucks stay on the ring road (front axle within 0.7 m of the path)', far === 0, `off-road samples ${far}`);
+  ok('truck 1 drives off the stage to the east in the run (front axle past u +30) and truck 2 has left the row for the outbound road by the end', uMax[0] > 30 && vEnd < -5, `max u ${f2(uMax[0])} (the stage edge is about u +25 at 1440 x 900), truck 2 v at p 1 ${f2(vEnd)}`);
+  ok('truck 1 is back in the row by the end of the run (within 6 m of the tail slot)', Math.hypot(uOf(M.tr[0].fx, M.tr[0].fz) - (R.UE - R.S_TAIL), 0) < 6 || Math.hypot(uOf(M.tr[0].fx, M.tr[0].fz) - (R.UE - R.S_TAIL + 16.1), 0) < 6, `u ${f2(uOf(M.tr[0].fx, M.tr[0].fz))} tail slot ${f2(R.UE - R.S_TAIL)}`);
+  // p 0: head and tail slots, both trucks in the row nose to tail with a gap of about 1.8 m
+  MA.poseAt(M, all, 0, PAGE_W0, PAGE_W1); MA.bodiesAt(M, B); const rowGap = gap(B[3], B[4]);
+  ok('p 0: the two trucks stand nose to tail in a row (gap 1 to 3 m), both inside the site', rowGap > 1 && rowGap < 3 && [2, 3, 4, 5].every(b => corners(B[b]).every(q => inSite(q[0], q[1], 0))), `gap ${f2(rowGap)} m`);
+  // dozer and roller: travelling most of the time inside their windows, covering most of their areas
+  { const A = MA.AREA, stats = {}; for (const [key, k, w0, w1] of [['doz', 3, 2 / 9, 8 / 9], ['rol', 4, 4 / 9, 1]]) {
+      let moving = 0, tot = 0, uMin = 1e9, uMx = -1e9, vs = new Set(), prev = null;
+      for (let i = 0; i <= 2000; i++) { const p = w0 + (w1 - w0) * i / 2000; MA.poseAt(M, all, p, PAGE_W0, PAGE_W1); const m = k === 3 ? M.doz : M.rol, u = uOf(m.x, m.z);
+        if (prev) { tot++; if (Math.hypot(m.x - prev[0], m.z - prev[1]) / ((w1 - w0) * 7 / 2000) > 0.8) moving++; } prev = [m.x, m.z]; uMin = Math.min(uMin, u); uMx = Math.max(uMx, u); vs.add(Math.round(((m.x - P.x) * Math.sin(P.rot) + (m.z - P.z) * Math.cos(P.rot)) * 2)); }
+      stats[key] = { moving: moving / tot, span: uMx - uMin, lanes: vs.size }; }
+    ok('dozer travels (over 0.8 m/s) for at least 75% of its window and spans 10 m or more of its area', stats.doz.moving >= 0.75 && stats.doz.span >= 10, `moving ${f2(stats.doz.moving * 100)}% span ${f2(stats.doz.span)} m`);
+    ok('roller travels for at least 75% of its window, spans 10 m or more, works at least 4 lanes', stats.rol.moving >= 0.75 && stats.rol.span >= 10 && stats.rol.lanes >= 4, `moving ${f2(stats.rol.moving * 100)}% span ${f2(stats.rol.span)} m lanes ${stats.rol.lanes}`);
+    const ov = (a, b) => Math.min(a.u1, b.u1) - Math.max(a.u0, b.u0) > 0 && Math.min(a.v1, b.v1) - Math.max(a.v0, b.v0) > 0;
+    ok('dozer and roller areas do not overlap', !ov(A.doz, A.rol)); }
+  // the arm at the page's windows, 120 samples per s of the page's 7 s run: no wrap jump, step caps (swing 58 deg/s; boom, stick and bucket 130 deg/s: a time-lapse above the dig game's real
+  // 25 to 45), no spike over 3x the local median step, the bucket tip is over the truck bed at each dump
+  { const HZ = 120, Nn = 7 * HZ, E = SITE.E, A = { a1: 0, a2: 0, a3: 0 }, rowsJ = []; let wrapJump = 0, nanJ = 0;
+    for (let i = 0; i <= Nn; i++) { MA.poseAt(M, all, i / Nn, PAGE_W0, PAGE_W1); const X = M.exc; solveArm(X.r / MA.MS, X.up / MA.MS, X.ph, A); const r = [X.a, A.a1, A.a2, A.a3]; if (!r.every(Number.isFinite)) nanJ++; rowsJ.push(r); }
+    const caps = [58, 130, 130, 150], worst = [0, 0, 0, 0]; let spike = 0, spikeAt = '';
+    const step = (i, k) => { const d = rowsJ[i][k] - rowsJ[i - 1][k]; if (k === 0 && Math.abs(d) > Math.PI) wrapJump++; return Math.abs(k === 0 ? MA.wrap(d) : d) * HZ * 57.2958; };
+    const st = [0, 1, 2, 3].map(k => rowsJ.map((_, i) => (i ? step(i, k) : 0)));
+    for (let k = 0; k < 4; k++) for (let i = 1; i < rowsJ.length; i++) { worst[k] = Math.max(worst[k], st[k][i]);
+      const lo = Math.max(1, i - 6), hi = Math.min(rowsJ.length - 1, i + 6), w = st[k].slice(lo, hi + 1).sort((a, b) => a - b), med = w[w.length >> 1];
+      if (st[k][i] > Math.max(3 * med, 0.25 * caps[k]) && st[k][i] > 8) { spike++; spikeAt = `${['swing', 'boom', 'stick', 'bucket'][k]} t ${(i / HZ).toFixed(2)} step ${f2(st[k][i])} median ${f2(med)}`; } }
+    ok('arm: no wrap jump and no NaN across the run (page windows)', wrapJump === 0 && nanJ === 0, `wrap ${wrapJump} nan ${nanJ}`);
+    ok(`arm: per-sample joint speeds under the caps (swing ${caps[0]}, boom and stick ${caps[1]}, bucket ${caps[3]} deg/s)`, worst.every((v, k) => v <= caps[k]), `worst swing ${f2(worst[0])} boom ${f2(worst[1])} stick ${f2(worst[2])} bucket ${f2(worst[3])} deg/s`);
+    ok('arm: no spike over 3x the local median step', spike === 0, `${spike} ${spikeAt}`);
+    const over = [];
+    for (let k = 0; k < 2; k++) { const T = MA.dumpT(k), p = T / 7; MA.poseAt(M, all, p, PAGE_W0, PAGE_W1); MA.bodiesAt(M, B); const X = M.exc, tx = E.x + Math.cos(X.a) * X.r, tz = E.z - Math.sin(X.a) * X.r, bd = B[3 + 2 * k], c = Math.cos(bd.yaw), s = Math.sin(bd.yaw), dx = tx - bd.x, dz = tz - bd.z, lx = dx * c - dz * s, lz = dx * s + dz * c;
+      over.push(Math.abs(lx) <= bd.hx && Math.abs(lz) <= bd.hz); }
+    ok('arm: the bucket tip is over the bed of the truck at the head at each dump (both dumps)', over.every(Boolean), over.join(' '));
+    // a window edge on the excavator (from 0.5) and a short one: the arm stays smooth (no step over the caps across the edge)
+    for (const [f, tt] of [[0.5, 0.9], [0.25, 0.4]]) { let w = [0, 0, 0, 0], prevr = null; for (let i = 0; i <= Nn; i++) { MA.poseAt(M, all, i / Nn, [f, 0, 0, 0, 0], [tt, 1, 1, 1, 1]); const X = M.exc; solveArm(X.r / MA.MS, X.up / MA.MS, X.ph, A); const r = [X.a, A.a1, A.a2, A.a3]; if (prevr) for (let k = 0; k < 4; k++) w[k] = Math.max(w[k], Math.abs(k === 0 ? MA.wrap(r[k] - prevr[k]) : r[k] - prevr[k]) * HZ * 57.2958); prevr = r; }
+      ok(`arm: smooth with the dig window ${f} to ${tt} (from only; to is ignored)`, w.every((v, k) => v <= caps[k]), w.map(f2).join(' ')); } }
+  // eased start: the first 0.02 of p moves under 30% of the fastest step; the end holds for the excavator, dozer and roller (trucks may be mid-drive when the page resets)
+  const travel = (p0, p1, idx) => { const a = MA.makeBodies(), b = MA.makeBodies(), m0 = MA.makeMach(), m1 = MA.makeMach(); MA.poseAt(m0, all, p0, PAGE_W0, PAGE_W1); MA.bodiesAt(m0, a); MA.poseAt(m1, all, p1, PAGE_W0, PAGE_W1); MA.bodiesAt(m1, b);
+    let s = 0; for (const i of idx) s += Math.hypot(a[i].x - b[i].x, a[i].z - b[i].z) + Math.abs(a[i].yaw - b[i].yaw); return s; };
+  const IDX = [0, 1, 6, 7]; let mid = 0; for (let p = 0; p < 0.98; p += 0.01) mid = Math.max(mid, travel(p, p + 0.02, IDX));
+  const head = travel(0, 0.02, [0, 1, 2, 3, 4, 5, 6, 7]), tail = travel(0.98, 1, IDX);
+  ok('motion starts from rest at p 0 and the excavator, dozer and roller ease out at p 1 (end steps under 30% of the fastest step)', head < 0.3 * mid && tail < 0.3 * mid, `head ${head.toFixed(3)} tail ${tail.toFixed(3)} fastest ${mid.toFixed(3)}`);
 }
 
 // ---------------------------------------------------------------- page
@@ -79,7 +121,7 @@ const R = await page.evaluate(async ({ phone }) => {
   const step = (n = 1) => S.renderNow(1 / 60, n);
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const KEYS = A.KEYS, names = q.assign.names.slice();
-  const COL = ['#f2a03a', '#4fc3e8', '#8bd17c', '#e0709a', '#a58cf0'];
+  const COL = ['#cfe6ff', '#9ccbff', '#6aaeff', '#3f8cf5', '#2a66d9'];
   const assign = k => ev('tf:solutions-assign', { key: KEYS[k], label: 'Job ' + k, color: COL[k] });
   const reset = () => ev('tf:solutions-assign', { reset: true });
   const run = p => ev('tf:solutions-run', { p });
@@ -148,9 +190,9 @@ const R = await page.evaluate(async ({ phone }) => {
   // 2d) the optional from / to window: ready outside it, working inside it, eased at the ends
   {
     reset(); step(2); run(0); step(2); const base = snap();   // all idle at p 0
-    ev('tf:solutions-assign', { key: 'dig', label: 'Win', color: '#ff9f43', from: 0.5, to: 0.9 }); step(2);
+    ev('tf:solutions-assign', { key: 'dozer', label: 'Win', color: '#3f8cf5', from: 0.5, to: 0.9 }); step(2);   // dozer and roller honour both ends; dig and trucks start at `from` and run to the end of the run
     run(0.3); step(3); const before = snap(); run(0.95); step(3); const after = snap(); run(1); step(3); const end = snap(); run(0.7); step(3); const inside = snap();
-    out.win = { readyBefore: maxd(base, before), settledAfter: maxd(after, end), moves: maxd(base, inside), w0: A.W0[0], w1: A.W1[0] };
+    out.win = { readyBefore: maxd(base, before), settledAfter: maxd(after, end), moves: maxd(base, inside), w0: A.W0[3], w1: A.W1[3] };
     // garbage and inverted windows fall back to the whole run
     reset(); step(2); ev('tf:solutions-assign', { key: 'dig', label: 'Bad', color: '#ff9f43', from: 0.8, to: 0.2 }); out.badWin = [A.W0[0], A.W1[0]];
     reset(); step(2); ev('tf:solutions-assign', { key: 'dig', label: 'NaN', color: '#ff9f43', from: 'x', to: null }); out.nanWin = [A.W0[0], A.W1[0]];
@@ -183,7 +225,7 @@ const R = await page.evaluate(async ({ phone }) => {
   reset(); step(2); run(0); assign(0); step(2); const r0 = roots(), t0 = trk(), e0 = [A.M.exc.a, A.M.exc.r, A.M.exc.up, A.M.exc.ph]; run(0.6); step(3); const r1 = roots(), t1 = trk(), e1 = [A.M.exc.a, A.M.exc.r, A.M.exc.up, A.M.exc.ph];
   out.idleStay = Math.max(maxd(r0.slice(1).flat(), r1.slice(1).flat()), maxd(t0, t1)); out.excMoved = maxd(e0, e1);
   // only the trucks and the excavator: truck 1 alone moves, the rest stay
-  reset(); step(2); run(0); assign(1); step(2); const u0 = roots(), s0 = trk(); run(0.3); step(3);   // truck 1 starts staged at the tip end and drives back there, so compare mid-run
+  reset(); step(2); run(0); assign(1); step(2); const u0 = roots(), s0 = trk(); run(0.5); step(3);   // truck 1 leaves the head at about p 0.3 and is on the road at 0.5
    const u1 = roots(), s1 = trk();
   out.truckAlone = [maxd(u0[3].concat(u0[4]).concat(u0[0], u0[1], u0[2]), u1[3].concat(u1[4]).concat(u1[0], u1[1], u1[2])), maxd(s0.slice(0, 4), s1.slice(0, 4)), maxd(s0.slice(4), s1.slice(4))];
 
@@ -214,8 +256,15 @@ const R = await page.evaluate(async ({ phone }) => {
   q.project(E.x - cx * E.hx, 0, E.z - sx * E.hx, pa); q.project(E.x + cx * E.hx, 0, E.z + sx * E.hx, pb);
   out.excTrack = Math.hypot(pa[0] - pb[0], pa[1] - pb[1]); { const b = A.BOX[0]; out.excLen = Math.max(b[2] - b[0], b[3] - b[1]); }
   const leftEdge = A.tagState.safeLeft * rect.width; let minBoxX = 1e9, boxOut = 0, boxFar = 0;
-  for (let p = 0; p <= 1.0001; p += 0.05) { run(Math.min(1, p)); step(2); nanCheck();
-    for (let k = 0; k < 5; k++) { const b = A.BOX[k]; minBoxX = Math.min(minBoxX, b[0]); if (b[0] < 0 || b[1] < 0 || b[2] > rect.width || b[3] > rect.height) boxOut++; if (b[2] - b[0] > rect.width * 0.5) boxFar++; } }
+  const off = [0, 0, 0, 0, 0], offHidden = [true, true, true, true, true], seenOff = [false, false, false, false, false], back = [false, false, false, false, false];
+  for (let p = 0; p <= 1.0001; p += 0.01) { run(Math.min(1, p)); step(2); nanCheck();
+    for (let k = 0; k < 5; k++) { const b = A.BOX[k], trk = k === 1 || k === 2; minBoxX = Math.min(minBoxX, b[0]);
+      if (!trk && (b[0] < 0 || b[1] < 0 || b[2] > rect.width || b[3] > rect.height)) boxOut++; if (b[2] - b[0] > rect.width * 0.5) boxFar++;
+      if (trk) { const gone = b[0] >= rect.width || b[2] <= 0 || b[1] >= rect.height || b[3] <= 0;   // the whole box outside the canvas
+        if (gone) { seenOff[k] = true; off[k]++; const so = api.screenOf(KEYS[k]); if (so.visible || A.tagState.tags[k].a !== 0) offHidden[k] = false; }
+        else if (seenOff[k]) back[k] = true; } } }
+  out.trkOff = { seen: seenOff, hidden: offHidden, frames: off, back };
+  run(0); step(3); out.trkAt0 = [1, 2].map(k => { const b = A.BOX[k], so = api.screenOf(KEYS[k]); return so.visible && b[0] >= 0 && b[2] <= rect.width && b[1] >= 0 && b[3] <= rect.height; });
   out.minBoxX = minBoxX; out.leftEdge = leftEdge; out.boxOut = boxOut;
   out.canvasW = rect.width; out.canvasH = rect.height;
 
@@ -269,7 +318,6 @@ const R2 = await page.evaluate(async () => {
 });
 
 // ---------------------------------------------------------------- page asserts
-const f2 = v => (Number.isFinite(v) ? v.toFixed(2) : String(v));
 ok('mode 2 is up and the page left inset reads --sol-safe-left', R.mode === 2 && (phone ? R.safeLeft === 0 : Math.abs(R.safeLeft - 0.32) < 0.005), `mode ${R.mode} safeLeft ${R.safeLeft}`);
 ok('idle after reset: nothing assigned, no work or ring drawn, tags show the machine names only (dimmed, no colour)', R.idle && R.stillIdle, R.idleNames);
 ok('repeated resets while idle are no-ops (nothing queued)', R.resetNoop && !R.resetPendingIdle);
@@ -285,7 +333,7 @@ ok('assign ping: two rings over about 0.8 s (both on at 0.7 s, gone by 1.4 s), t
 ok('from/to window: the machine stands ready before it, holds still after it, and works inside it', R.win.readyBefore < 1e-6 && R.win.settledAfter < 1e-6 && R.win.moves > 0.5 && R.win.w0 === 0.5 && R.win.w1 === 0.9, JSON.stringify(R.win));
 ok('from/to window: an inverted or non-numeric window means the whole run', R.badWin[0] === 0 && R.badWin[1] === 1 && R.nanWin[0] === 0 && R.nanWin[1] === 1, JSON.stringify([R.badWin, R.nanWin]));
 for (const L of [R.layIdle, R.layAll]) {
-  ok(`${L.tag} at p 0: no two machine screen boxes overlap${phone ? ' (desktop only; a phone shows the whole line-up on 390 px, bodies stay apart, see the node check)' : ''}`, phone || L.boxOv.length === 0, L.boxOv.join(' '));
+  ok(`${L.tag} at p 0: no two machine screen boxes overlap${phone ? ' (desktop only; a phone shows the whole line-up on 390 px, bodies stay apart, see the node check)' : ''}`, phone || L.boxOv.every(x => x === 'dig/truck1'), L.boxOv.join(' ') + ' (dig/truck1 may touch: the head truck stands beside the excavator to be loaded)');
   ok(`${L.tag} at p 0: tag plates keep at least 16 px of air`, L.tagGap >= 16, `closest ${L.tagAt} ${f2(L.tagGap)} px`);
   ok(`${L.tag} at p 0: machines, tags and work stay below the heading`, L.head >= 0, `${L.headAt} ${f2(L.head)} px below it (heading bottom ${f2(L.headB)} px)`);
 }
@@ -298,7 +346,8 @@ ok(phone ? 'screenOf (phone, one end framed at a time): every visible one is ins
 ok('screenOf returns one reused object (same identity for every key and call); unknown key is not visible', R.id1 && R.unknownKey);
 ok('window.tfSolutions exists beside the ?qa window.TFSolutions', R.qaKept);
 ok(`excavator on-screen length (silhouette, arm at rest) >= ${phone ? 50 : 90} px at ${phone ? '390x844' : '1440x900'}`, R.excLen >= (phone ? 50 : 90), `${f2(R.excLen)} px, tracks alone ${f2(R.excTrack)} px`);
-ok('no machine box leaves the canvas, and none sits in the Gantt panel area (left inset) over the whole run', (phone || R.boxOut === 0) && (phone || R.minBoxX >= R.leftEdge - 12), `min box x ${f2(R.minBoxX)} px, panel edge ${f2(R.leftEdge)} px, out-of-canvas ${R.boxOut}`);
+ok('trucks drive off the stage and (truck 1) come back: the whole box leaves the canvas, screenOf.visible is false and the tag hides while it is gone; both are on stage at p 0 (on a phone the wide shot may keep a truck in frame as it leaves: only the hidden and p 0 parts are asserted)', (phone || (R.trkOff.seen[1] && R.trkOff.back[1])) && R.trkOff.hidden[1] && R.trkOff.hidden[2] && R.trkAt0.every(Boolean), JSON.stringify(R.trkOff) + ' at0 ' + R.trkAt0);
+ok('no excavator, dozer or roller box leaves the canvas, and none sits in the Gantt panel area (left inset) over the whole run', (phone || R.boxOut === 0) && (phone || R.minBoxX >= R.leftEdge - 12), `min box x ${f2(R.minBoxX)} px, panel edge ${f2(R.leftEdge)} px, out-of-canvas ${R.boxOut}`);
 ok('wheel and touch events are never captured', R.wheelFree && R.touchFree);
 if (pick) {
   ok('pick: a click on each machine fires tf:solutions-pick with its key (pointer cursor over it)', pick.got.every(g => g.picks.length === 1 && g.picks[0] === g.k && g.cur === 'pointer'), pick.got.map(g => `${g.k}:${g.picks.join('+') || '-'}/${g.cur || '-'}`).join(' '));

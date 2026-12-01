@@ -58,32 +58,32 @@ export function createAssign({ THREE, scene, RES, PRU, TU, field, pal, low, phon
     s.mesh.renderOrder = 5; s.mesh.visible = false; scene.add(s.mesh); return s;
   };
   const W_LINE = LOWQ ? 1.8 : 2.4, W_ARROW = LOWQ ? 1.6 : 2.0, W_RING = LOWQ ? 1.6 : 2.2, FILL_A = LOWQ ? 0.2 : 0.26;
-  const work = KEYS.map(() => mkLines(160, W_LINE)), arrows = KEYS.map(() => mkLines(120, W_ARROW));
+  const work = KEYS.map(() => mkLines(240, W_LINE)), arrows = KEYS.map(() => mkLines(160, W_ARROW));
   const ring = KEYS.map(() => mkLines(48, W_RING)), ring2 = KEYS.map(() => mkLines(48, W_RING));
   // the fill: positions + aD (distance from the machine, 0..1, for the grow); preallocated, written when the task lands
-  const FILL_V = 160, FILL_I = 6 * 120;
+  const FILL_V = 400, FILL_I = 6 * 300;
   const mkFill = () => {
-    const pos = new Float32Array(FILL_V * 3), ad = new Float32Array(FILL_V), idx = new Uint16Array(FILL_I);
+    const pos = new Float32Array(FILL_V * 3), ad = new Float32Array(FILL_V), af = new Float32Array(FILL_V), idx = new Uint16Array(FILL_I);
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('aD', new THREE.BufferAttribute(ad, 1)); geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('aD', new THREE.BufferAttribute(ad, 1)); geo.setAttribute('aF', new THREE.BufferAttribute(af, 1)); geo.setIndex(new THREE.BufferAttribute(idx, 1));
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5); geo.setDrawRange(0, 0);
     const mat = new THREE.ShaderMaterial({
       uniforms: { uColor: { value: new THREE.Color(pal.accent) }, uOpacity: { value: 0 }, uGrow: { value: 0 } },
       transparent: true, depthWrite: false, depthTest: true, side: THREE.DoubleSide,
-      vertexShader: 'attribute float aD; varying float vD; void main(){ vD = aD; gl_Position = projectionMatrix*modelViewMatrix*vec4(position, 1.); }',
-      fragmentShader: 'uniform vec3 uColor; uniform float uOpacity, uGrow; varying float vD; void main(){ float a = uOpacity*(1. - smoothstep(uGrow - .1, uGrow, vD)); if (a < .004) discard; gl_FragColor = vec4(uColor, a); }',
+      vertexShader: 'attribute float aD, aF; varying float vD, vF; void main(){ vD = aD; vF = aF; gl_Position = projectionMatrix*modelViewMatrix*vec4(position, 1.); }',
+      fragmentShader: 'uniform vec3 uColor; uniform float uOpacity, uGrow; varying float vD, vF; void main(){ float a = uOpacity*vF*(1. - smoothstep(uGrow - .1, uGrow, vD)); if (a < .004) discard; gl_FragColor = vec4(uColor, a); }',
     });
     const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.renderOrder = 3; mesh.visible = false; scene.add(mesh);
-    return { mesh, geo, mat, pos, ad, idx, nv: 0, ni: 0, ox: 0, oz: 0 };
+    return { mesh, geo, mat, pos, ad, af, idx, nv: 0, ni: 0, ox: 0, oz: 0 };
   };
   const fill = KEYS.map(mkFill);
   const gY = (x, z) => ground(x, z) + 0.2, gF = (x, z) => ground(x, z) + 0.12;
   // fill writers: begin(f, ox, oz) sets the grow origin; vtx(f, x, z) appends a vertex (draped); quad(f, a, b, c, d) two triangles; end(f) normalises aD and commits
   const fBegin = (f, ox, oz) => { f.nv = 0; f.ni = 0; f.ox = ox; f.oz = oz; };
-  const fVtx = (f, x, z) => { const i = f.nv++; f.pos[i * 3] = x; f.pos[i * 3 + 1] = gF(x, z); f.pos[i * 3 + 2] = z; f.ad[i] = Math.hypot(x - f.ox, z - f.oz); return i; };
+  const fVtx = (f, x, z) => { const i = f.nv++; f.pos[i * 3] = x; f.pos[i * 3 + 1] = gF(x, z); f.pos[i * 3 + 2] = z; f.ad[i] = Math.hypot(x - f.ox, z - f.oz); f.af[i] = 1; return i; };
   const fQuad = (f, a, b, c, d) => { const o = f.ni; f.idx[o] = a; f.idx[o + 1] = b; f.idx[o + 2] = c; f.idx[o + 3] = a; f.idx[o + 4] = c; f.idx[o + 5] = d; f.ni += 6; };
   const fEnd = (f) => { let m = 1e-3; for (let i = 0; i < f.nv; i++) if (f.ad[i] > m) m = f.ad[i]; for (let i = 0; i < f.nv; i++) f.ad[i] /= m;
-    const A = f.geo.attributes; A.position.needsUpdate = true; A.aD.needsUpdate = true; f.geo.index.needsUpdate = true; f.geo.setDrawRange(0, f.ni); };
+    const A = f.geo.attributes; A.position.needsUpdate = true; A.aD.needsUpdate = true; A.aF.needsUpdate = true; f.geo.index.needsUpdate = true; f.geo.setDrawRange(0, f.ni); };
   // a grid over a mapped rectangle: fn(a, b) with a, b in 0..1 writes pa
   const pa = [0, 0], pb = [0, 0], pp = { x: 0, z: 0, yaw: 0 };
   function fGrid(f, fn, na, nb) {
@@ -124,30 +124,35 @@ export function createAssign({ THREE, scene, RES, PRU, TU, field, pal, low, phon
     WZ.x[k] = Z.x; WZ.z[k] = Z.z;
   }
   const arrowsOff = k => { arrows[k].commit(0); };
-  const bandSamples = [0, 0, 0, 0];
+  // the roads: truck 1 draws the outbound road (head slot, round the U-turn, east to the edge of the stage), truck 2 the inbound road (from the edge back to the
+  // head). Both run on past the visible ground (to u = +36) and fade out there; the camera's envelope only takes them to u = +18.
+  const R_U_END = 36, R_U_VIS = 18;
+  const sAtOut = u => (MA.RING.UE - MA.RING.UC) + Math.PI * MA.RING.RU + (u - MA.RING.UC);   // s of the outbound lane at u (front axle)
   function buildTruck(k, j) {
-    const R = MA.LANES[j], half = MA.ROAD_W / 2, len = R.len + 2.5, f = fill[k], st = j === 0 ? R.len : 0;
-    MA.laneAt(j, st, pp); fBegin(f, pp.x, pp.z);
-    const n = Math.max(2, Math.ceil(len / 1.2)), base = f.nv;
+    const R = MA.RING, half = MA.ROAD_W / 2, f = fill[k];
+    const s0 = j === 0 ? R.S_HEAD - 2 : R.UE - R_U_END, s1 = j === 0 ? sAtOut(R_U_END) : R.S_HEAD + 2, len = s1 - s0, fadeL = 10;
+    MA.ringAt(j === 0 ? R.S_HEAD : R.S_TAIL, pp); fBegin(f, pp.x, pp.z);
+    const n = Math.max(2, Math.ceil(len / 1.6)), base = f.nv;
     for (let i = 0; i <= n; i++) {
-      MA.laneAt(j, len * i / n - 0.0, pp); const nx = Math.sin(pp.yaw), nz = Math.cos(pp.yaw);   // left normal of (cos yaw, -sin yaw)
-      fVtx(f, pp.x + nx * half, pp.z + nz * half); fVtx(f, pp.x - nx * half, pp.z - nz * half);
+      const d = len * i / n; MA.ringAt(s0 + d, pp); const nx = Math.sin(pp.yaw), nz = Math.cos(pp.yaw);   // left normal of (cos yaw, -sin yaw)
+      const a = Math.min(1, (j === 0 ? len - d : d) / fadeL);   // fades out toward the stage edge
+      const i0 = fVtx(f, pp.x + nx * half, pp.z + nz * half), i1 = fVtx(f, pp.x - nx * half, pp.z - nz * half); f.af[i0] = f.af[i1] = a;
     }
     for (let i = 0; i < n; i++) { const a = base + i * 2; fQuad(f, a, a + 1, a + 3, a + 2); }
     fEnd(f);
-    // the two edges of the road, and the end bar
+    // the two edges of the road (no end bar: it runs off the stage)
     twice(work[k], s => {
       for (const side of [1, -1]) for (let i = 0; i < n; i++) {
-        MA.laneAt(j, len * i / n, pp); const x0 = pp.x + Math.sin(pp.yaw) * half * side, z0 = pp.z + Math.cos(pp.yaw) * half * side;
-        MA.laneAt(j, len * (i + 1) / n, pp); seg(s, x0, z0, pp.x + Math.sin(pp.yaw) * half * side, pp.z + Math.cos(pp.yaw) * half * side, 1);
+        MA.ringAt(s0 + len * i / n, pp); const x0 = pp.x + Math.sin(pp.yaw) * half * side, z0 = pp.z + Math.cos(pp.yaw) * half * side;
+        MA.ringAt(s0 + len * (i + 1) / n, pp); seg(s, x0, z0, pp.x + Math.sin(pp.yaw) * half * side, pp.z + Math.cos(pp.yaw) * half * side, 1);
       }
-      MA.laneAt(j, len, pp); const nx = Math.sin(pp.yaw), nz = Math.cos(pp.yaw);
-      seg(s, pp.x + nx * half, pp.z + nz * half, pp.x - nx * half, pp.z - nz * half, 1);
     });
-    // chevrons inside the road, moving (the line shader's flow)
-    twice(arrows[k], s => { const step = LOWQ ? 4.5 : 3.2; for (let d = 1.6; d < len - 1; d += step) { MA.laneAt(j, d, pp); chev(s, pp.x, pp.z, Math.cos(pp.yaw), -Math.sin(pp.yaw), 0.8, 1); } });
-    WN[k] = 0; for (let i = 0; i <= 6; i++) { MA.laneAt(j, len * i / 6, pp); wPts(k, i, pp.x, pp.z); }
-    MA.laneAt(j, len * 0.5, pp); WZ.x[k] = pp.x; WZ.z[k] = pp.z;
+    // chevrons inside the road, moving along it (the line shader's flow)
+    twice(arrows[k], s => { const step = LOWQ ? 5 : 3.6; for (let d = 2.4; d < len - 6; d += step) { MA.ringAt(s0 + d, pp); chev(s, pp.x, pp.z, Math.cos(pp.yaw), -Math.sin(pp.yaw), 0.9, 1); } });
+    // the shot's points: the visible part of the road only
+    WN[k] = 0; const vs0 = j === 0 ? s0 : R.UE - R_U_VIS, vs1 = j === 0 ? sAtOut(R_U_VIS) : s1;
+    for (let i = 0; i <= 11; i++) { MA.ringAt(vs0 + (vs1 - vs0) * i / 11, pp); wPts(k, i, pp.x, pp.z); }
+    MA.ringAt(j === 0 ? (vs0 + vs1) / 2 : (vs0 + vs1) / 2, pp); WZ.x[k] = pp.x; WZ.z[k] = pp.z;
   }
   function buildRect(k, A, ox, oz, kind) {   // dozer / roller: a pad-frame rectangle
     const f = fill[k]; fBegin(f, ox, oz);
@@ -216,7 +221,7 @@ export function createAssign({ THREE, scene, RES, PRU, TU, field, pal, low, phon
       const lb = ground(bxw - Math.sin(T.yr) * W, bzw - Math.cos(T.yr) * W), rb = ground(bxw + Math.sin(T.yr) * W, bzw + Math.cos(T.yr) * W);
       m.tractor.position.set(T.fx / MS, gF / MS, T.fz / MS); m.tractor.rotation.order = 'YXZ'; m.tractor.rotation.set(-Math.atan((rf - lf) / (2 * W)) * 0.8, T.yf, Math.atan((gF - gH) / TRK.LF) * 0.9);
       m.trailer.position.set(hx / MS, gH / MS, hz / MS); m.trailer.rotation.order = 'YXZ'; m.trailer.rotation.set(-Math.atan((rb - lb) / (2 * W)) * 0.8, T.yr, Math.atan((gH - gB) / TRK.LR) * 0.9);
-      m.setRoll(T.s / MS, T.s / MS); m.setBed(T.bed);
+      m.setRoll(T.roll / MS, T.roll / MS); m.setBed(T.bed);
       const h = haul.trucks[i].heap; if (h) { heapWrite(h, T.load, T.drain); heapsOwned = true; }
       if (m.root.updateMatrixWorld) m.root.updateMatrixWorld(true);
     }
@@ -388,7 +393,8 @@ export function createAssign({ THREE, scene, RES, PRU, TU, field, pal, low, phon
     const w = clamp01((wE - 0.6) / 0.4);
     for (let k = 0; k < NK; k++) {
       const T = tagState.tags[k], A = ANCH[k], S = SCR[k];
-      S.on = hold && project(A[0], A[1], A[2], pt) && (!phone || (pt[0] > 8 && pt[0] < view.w - 8 && pt[1] > 8 && pt[1] < view.h - 8));
+      const mg = phone ? 8 : 0;   // the anchor must be on the canvas: a truck that has driven off the stage loses its tag, its leader and screenOf
+      S.on = hold && project(A[0], A[1], A[2], pt) && pt[0] > mg && pt[0] < view.w - mg && pt[1] > mg && pt[1] < view.h - mg;
       if (S.on) { S.x = pt[0]; S.y = pt[1]; }
       T.a = S.on ? 1 : 0; T.p[0] = S.x; T.p[1] = S.y; T.dim = dimK[k]; T.hl = focus === k ? 1 : 0;
       // the leader's far end: the middle of the work area, once the task has landed
@@ -405,14 +411,15 @@ export function createAssign({ THREE, scene, RES, PRU, TU, field, pal, low, phon
   // The work envelope: every body's corners (ground and roof) over the whole run with everything assigned, plus the pit and pad corners.
   function envelope(THREEv3, sub) {   // sub: 'all' | 'cut' (excavator, bays, pit, lanes' first third) | 'fill' (tip stops, dozer, roller)
     const pts = [], H = 5.2, bodies = MA.makeBodies(), mm = MA.makeMach(), all = [true, true, true, true, true];
-    const addB = (bd, only) => {
+    const midU0 = (x, z) => ((x - SITE.pad.x) * Math.cos(SITE.pad.rot) - (z - SITE.pad.z) * Math.sin(SITE.pad.rot));
+    const addB = (bd, only, trk) => {
       if (bd.round) return; const c = Math.cos(bd.yaw), s = Math.sin(bd.yaw);
       for (let q = 0; q < 4; q++) { const x = bd.x + ((q & 1) ? 1 : -1) * bd.hx * c + ((q & 2) ? 1 : -1) * bd.hz * s, z = bd.z - ((q & 1) ? 1 : -1) * bd.hx * s + ((q & 2) ? 1 : -1) * bd.hz * c;
-        if (only && !only(x, z)) continue; const g = hD(x, z); pts.push(new THREEv3(x, g, z), new THREEv3(x, g + H, z)); }
+        if (only && !only(x, z)) continue; if (trk && midU0(x, z) > 21) continue; const g = hD(x, z); pts.push(new THREEv3(x, g, z), new THREEv3(x, g + H, z)); }
     };
     const midU = (x, z) => ((x - SITE.pad.x) * Math.cos(SITE.pad.rot) - (z - SITE.pad.z) * Math.sin(SITE.pad.rot));
     const only = sub === 'cut' ? (x, z) => midU(x, z) < -16 : sub === 'fill' ? (x, z) => midU(x, z) > -17 : null;
-    for (let i = 0; i <= 24; i++) { MA.poseAt(mm, all, i / 24); MA.bodiesAt(mm, bodies); for (let b = 0; b < MA.NBODY; b++) addB(bodies[b], only); }
+    for (let i = 0; i <= 24; i++) { MA.poseAt(mm, all, i / 24); MA.bodiesAt(mm, bodies); for (let b = 0; b < MA.NBODY; b++) addB(bodies[b], only, b >= 2 && b <= 5); }
     // the work areas: the grown pit, the two roads, the dozer's and the roller's rectangles
     const lp = { x: 0, z: 0, yaw: 0 }, gp = (x, z, h = 0) => pts.push(new THREEv3(x, hD(x, z) + h, z));
     if (sub !== 'fill') {
@@ -420,7 +427,7 @@ export function createAssign({ THREE, scene, RES, PRU, TU, field, pal, low, phon
       for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) gp(Z.x + a * hx * c + b * hz * sn, Z.z - a * hx * sn + b * hz * c);
       gp(E.x, E.z, 10);
     }
-    for (let j = 0; j < 2; j++) { const R = MA.LANES[j]; for (let i = 0; i <= 6; i++) { MA.laneAt(j, (R.len + 2.5) * i / 6, lp); gp(lp.x, lp.z); } }
+    { const R = MA.RING; for (let i = 0; i <= 14; i++) { MA.ringAt(R.S_HEAD - 2 + (sAtOut(18) - R.S_HEAD + 2) * i / 14, lp); gp(lp.x, lp.z); } for (let i = 0; i <= 8; i++) { MA.ringAt(R.UE - 18 + (R.S_HEAD + 2 - (R.UE - 18)) * i / 8, lp); gp(lp.x, lp.z); } }
     if (sub !== 'cut') for (const A of [MA.AREA.doz, MA.AREA.rol]) for (const [u, v] of [[A.u0, A.v0], [A.u1, A.v0], [A.u1, A.v1], [A.u0, A.v1]]) gp(MA.padX(u, v), MA.padZ(u, v));
     return pts;
   }
