@@ -42,6 +42,7 @@ const FREE_MS = QS0.get('free') === 'never' ? Infinity : QS0.get('free') != null
 const WORDS = {
   hint: ['hint-zone', 'Click the ground to mark a dig'], hintPoint: ['hint-point', 'Keep clicking to outline it'], hintClose: ['hint-close', 'Click the first point to start digging'],
   hintCancel: ['hint-cancel', 'Esc to cancel'], zone: ['label-zone', 'Zone'],
+  stop: ['label-stop', 'Stop'], hintStop: ['hint-stop', 'Esc to stop'],   // the Stop control (shown while a dig runs) and the hint beside the first one
   hintBox: ['hint-box', 'or drag a box'], hintRelease: ['hint-release', 'Release to start digging'],   // the box drag: a note beside the first hint, and the hint while a box is dragged
   hintClick: ['hint-click', 'Click the ground to dig a patch there'],   // ?dig=click only
   dig: ['tag-dig', 'Excavator 01'], haul: ['tag-haul', 'Dozer 02'], grade: ['tag-grade', 'Roller 03'],
@@ -112,7 +113,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
   canvas.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;display:block;pointer-events:none;touch-action:pan-y;-webkit-tap-highlight-color:transparent';
   if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
   host.appendChild(canvas);
-  const hud = createHud(host, words, pal, { phone: PH, prMax: HUD_PR });
+  const hud = createHud(host, words, pal, { phone: PH, prMax: HUD_PR, onStop: () => dig.stop() });
   const post = createPost(THREE, renderer, { low: LOW });
   canvas.style.opacity = '0';   // the canvas is in the page while the rest is built: keep it invisible until the page fades it in
   await P.step();
@@ -325,25 +326,58 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     }
     zJob.commit(i);
   }
+  // a rectangle zone: straight edges at ONE height (rc.top, over the highest ground inside), a post at each corner down to the floor, corner brackets,
+  // and the floor's own rectangle (it shows as the cut opens). No draping: four straight lines, whatever the ground does
+  const RCK = 0.7;   // m, the bracket's arm (the corner marks of the pit and pad outlines are 1.4 m squares: this is the same mark, opened)
+  function rcEdges(set, i, rc, y, k) {
+    const { x0, z0, x1, z1 } = rc;
+    set.set(i++, x0, y, z0, x1, y, z0, 0, 0, k); set.set(i++, x1, y, z0, x1, y, z1, 0, 0, k); set.set(i++, x1, y, z1, x0, y, z1, 0, 0, k); set.set(i++, x0, y, z1, x0, y, z0, 0, 0, k);
+    return i;
+  }
+  function rcBrackets(set, i, rc, y, k) {
+    const { x0, z0, x1, z1 } = rc;
+    for (let q = 0; q < 4; q++) {
+      const x = q & 1 ? x1 : x0, z = q & 2 ? z1 : z0, sx = q & 1 ? -RCK : RCK, sz = q & 2 ? -RCK : RCK;
+      set.set(i++, x, y, z, x + sx, y, z, 0, 0, k); set.set(i++, x, y, z, x, y, z + sz, 0, 0, k);
+    }
+    return i;
+  }
+  function rcPosts(set, i, rc, y0, y1, k, onGround) {
+    for (let q = 0; q < 4; q++) { const x = q & 1 ? rc.x1 : rc.x0, z = q & 2 ? rc.z1 : rc.z0; set.set(i++, x, onGround ? field.ground(x, z) + 0.05 : y0, z, x, y1, z, 0, 0, k); }
+    return i;
+  }
+  function rcDrawLines(rc) {   // the rectangle being sized (or hovered): edges and brackets, posts from the ground
+    let i = rcEdges(zDraw, 0, rc, rc.top, rc.prev ? 0.5 : 1); i = rcBrackets(zDraw, i, rc, rc.top, rc.prev ? 0.9 : 1.6);
+    if (!rc.prev) i = rcPosts(zDraw, i, rc, 0, rc.top, 0.7, true);
+    zDraw.commit(i);
+  }
+  function rcJobLines(rc) {   // the closed rectangle: the rim (kept) over the cut, the floor's rectangle, a post at each corner from rim to floor
+    let i = rcEdges(zJob, 0, rc, rc.top, 1); i = rcBrackets(zJob, i, rc, rc.top, 1.6); i = rcPosts(zJob, i, rc, rc.floor + 0.02, rc.top, 0.7, false);
+    i = rcEdges(zJob, i, rc, rc.floor + 0.04, 0.6); zJob.commit(i);
+  }
   function zoneFrame(dt, wD, wP, wE) {
     const D = dig.draw, J = dig.job;
     if (D.ver !== zDrawVer) {   // the zone being drawn: its edges and the live edge to the cursor (or to the first corner when it snaps)
-      zDrawVer = D.ver; let i = 0;
-      for (let q = 0; q + 1 < D.n; q++) i = zSeg(zDraw, i, D.x[q], D.z[q], D.x[q + 1], D.z[q + 1], 1);
-      if (D.n && (D.hov || D.snap)) i = zSeg(zDraw, i, D.x[D.n - 1], D.z[D.n - 1], D.snap ? D.x[0] : D.hx, D.snap ? D.z[0] : D.hz, D.snap ? 1 : 0.5);
-      zDraw.commit(i);
+      zDrawVer = D.ver;
+      if (D.rc.on) rcDrawLines(D.rc);   // a rectangle (drag, or the hover's default one)
+      else {
+        let i = 0;
+        for (let q = 0; q + 1 < D.n; q++) i = zSeg(zDraw, i, D.x[q], D.z[q], D.x[q + 1], D.z[q + 1], 1);
+        if (D.n && (D.hov || D.snap)) i = zSeg(zDraw, i, D.x[D.n - 1], D.z[D.n - 1], D.snap ? D.x[0] : D.hx, D.snap ? D.z[0] : D.hz, D.snap ? 1 : 0.5);
+        zDraw.commit(i);
+      }
     }
     if (J.ver !== zJobVer) {   // a zone just closed: its rim on today's ground, its fill, a brief flash
       zJobVer = J.ver;
-      if (J.on && !J.done && J.n > 2) { rimBuild(); fillBuild(); jobLines(); zFlash = 1; }
+      if (J.on && !J.done && J.n > 2) { if (J.rc.on) rcJobLines(J.rc); else { rimBuild(); jobLines(); } fillBuild(); zFlash = 1; }
     }
     zA += ((J.on ? 1 : 0) - zA) * (1 - Math.exp(-dt * (J.on ? 6 : 1.5)));
     zFlash = Math.max(0, zFlash - dt * 1.6);
-    if (J.on && !J.done) { fillT += dt; if (fillT > 0.2) { fillT = 0; fillDrape(); jobLines(); } }   // 5 Hz: the cut sinks smoothly enough
+    if (J.on && !J.done) { fillT += dt; if (fillT > 0.2) { fillT = 0; fillDrape(); if (!J.rc.on) jobLines(); } }   // 5 Hz: the cut sinks smoothly enough
     const view = Math.max(wD, wE * 0.5), dim = J.done ? 0.6 : 1;
     zJob.mesh.visible = zA * view > 0.004; zJob.mat.uniforms.uOpacity.value = Math.min(1, zA * view * dim + zFlash * 0.5);
     fillM.visible = zJob.mesh.visible; fillMat.opacity = zA * view * (0.11 * dim + zFlash * 0.25);
-    zDraw.mesh.visible = D.n > 0 && wD > 0.004; zDraw.mat.uniforms.uOpacity.value = wD;
+    zDraw.mesh.visible = (D.n > 0 || D.rc.on) && wD > 0.004; zDraw.mat.uniforms.uOpacity.value = wD;
   }
 
   // ------------------------------------------------------------------ camera: three staged shots and flights between them
@@ -608,8 +642,8 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     ghost: { a: 0, n: 0, pts: new Float32Array(GHOST * 2), foot: new Float32Array(8), footOn: false },
     mbox: [new Float32Array(4), new Float32Array(4), new Float32Array(4)],
     // the zone being drawn (corners on screen, snap, cursor) and the closed zone's tag (what it has dug)
-    zone: { n: 0, pts: new Float32Array(dig.MAXV * 2), ok: new Uint8Array(dig.MAXV), snap: false, hov: false, h: [0, 0], pulse: 0 },
-    zoneTag: { a: 0, p: [0, 0], label: words.zone, value: '', k: 0 }, hintSub: '', hintPulse: 0, plan: { sheet: 0, rect: [0, 0, 1, 1], labels: [], title: words.planSheet.toUpperCase(), sub: words.planSub, target: { a: 0, p: [0, 0], label: words.planTarget.toUpperCase() }, zones: null }, hov: { a: 0, p: [0, 0], ok: true, soft: false, r: 12 },
+    zone: { n: 0, pts: new Float32Array(dig.MAXV * 2), ok: new Uint8Array(dig.MAXV), snap: false, hov: false, h: [0, 0], pulse: 0, dim: '', dp: [0, 0] },
+    zoneTag: { a: 0, p: [0, 0], label: words.zone, value: '', dim: '', k: 0 }, hintSub: '', hintPulse: 0, plan: { sheet: 0, rect: [0, 0, 1, 1], labels: [], title: words.planSheet.toUpperCase(), sub: words.planSub, target: { a: 0, p: [0, 0], label: words.planTarget.toUpperCase() }, zones: null }, hov: { a: 0, p: [0, 0], ok: true, soft: false, r: 12 },
     cur: { a: 0, ok: false, p: [0, 0], pa: 99 } };   // the intro's cursor sprite (screen point, alpha, seconds since a press)
   const MRK_R = 1.6, pp = [0, 0], EXC_BOX = { hx: 3, hz: 3, off: 0 };
   // project the click markers and the ghost path (no allocation: straight into the preallocated arrays)
@@ -644,10 +678,12 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
       G.foot[q * 2] = pp[0]; G.foot[q * 2 + 1] = pp[1];
     }
   }
+  const dimText = R => (R.x1 - R.x0) + ' \u00d7 ' + (R.z1 - R.z0) + ' m';
   // the zone being drawn, on screen: corners, snap ring, cursor (no allocation)
   function zoneHud() {
-    const D = dig.draw, Z = hudState.zone; Z.n = D.n; Z.snap = D.snap; Z.hov = false;
-    Z.pulse = D.n > 0 && !dig.gesture ? (D.n > 2 ? 2 : 1) : 0;   // the first corner is the target: it pulses, hardest once a click there closes the zone
+    const D = dig.draw, Z = hudState.zone, R = D.rc; Z.n = R.on ? 0 : D.n; Z.snap = D.snap; Z.hov = false; Z.dim = '';   // a rectangle has its brackets in the scene: no corner dots
+    Z.pulse = !R.on && D.n > 0 && !dig.gesture ? (D.n > 2 ? 2 : 1) : 0;
+    if (R.on && !R.prev && project((R.x0 + R.x1) / 2, R.top + 0.3, (R.z0 + R.z1) / 2, Z.dp)) Z.dim = dimText(R);   // width x length, live while dragging   // the first corner is the target: it pulses, hardest once a click there closes the zone
     const C = hudState.cur, I = dig.intro; C.a = I.a; C.pa = I.press > -1 ? clockT - I.press : 99;
     C.ok = I.a > 0.004 || C.pa < 0.6 ? project(I.x, field.ground(I.x, I.z) + 0.1, I.z, C.p) : false;
     for (let i = 0; i < D.n; i++) { Z.ok[i] = project(D.x[i], field.ground(D.x[i], D.z[i]) + 0.1, D.z[i], pp) ? 1 : 0; Z.pts[i * 2] = pp[0]; Z.pts[i * 2 + 1] = pp[1]; }
@@ -659,6 +695,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
   function zoneTag(dt) {
     const J = dig.job, T = hudState.zoneTag;
     T.a = J.n > 2 ? zA : 0; if (T.a < 0.01) return;
+    T.dim = J.rc.on ? dimText(J.rc) : '';
     T.a = project(J.cx, field.ground(J.cx, J.cz) + 0.2, J.cz, T.p) ? T.a : 0;
     zTagAcc += dt; if (zTagAcc > 0.25) { zTagAcc = 0; const st = dig.zoneStats(); T.k = st.k; T.value = st.dug.toFixed(1) + ' m³  ' + Math.round(st.k * 100) + '%'; }
   }
@@ -839,12 +876,13 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     // hint: what a click does next (start a zone / add corners / close it on the first corner). It stays up the whole time
     // the dig view is on (busy or not, #43); a change of text swaps in place. It only fades with the tab change.
     const want = interactive && mode === 1 && !fl ? dig.hint : '';
-    if (want) { hudState.hintText = want === 'close' ? words.hintClose : want === 'point' ? words.hintPoint : want === 'box' ? words.hintRelease : dig.gesture === 'click' ? words.hintClick : words.hint; hudState.hintSub = want === 'zone' ? (dig.gesture ? '' : words.hintBox) : words.hintCancel; }
+    if (want) { hudState.hintText = want === 'close' ? words.hintClose : want === 'point' ? words.hintPoint : want === 'box' ? words.hintRelease : dig.gesture === 'click' ? words.hintClick : words.hint; hudState.hintSub = want === 'zone' ? (dig.gesture ? '' : dig.running ? words.hintStop : words.hintBox) : words.hintCancel; }
     hintA += ((want ? 1 : 0) - hintA) * (1 - Math.exp(-dt * (want ? 3 : 8))); hudState.hint = hintA;
     // the first hint of the page (after the intro hands over, or at once without one) pulses twice, once
     if (hintP < 0 && want === 'zone' && hintA > 0.3) hintP = 0;
     if (hintP >= 0 && hintP < HINT_PULSE * HINT_PULSES) { hintP += dt; const ph = (hintP % HINT_PULSE) / HINT_PULSE, sn = Math.sin(Math.PI * ph); hudState.hintPulse = hintP < HINT_PULSE * HINT_PULSES ? sn * sn : 0; } else hudState.hintPulse = 0;
     // the readout (Autopilot / Manual + telemetry) is always on in the dig view too; only its values change (sol-hud.js)
+    hud.stopBtn(interactive && mode === 1 && !fl && dig.running && wD > 0.5, words.stop, SAFE);   // Stop: only while a dig runs or is queued
     if (hudState.wDig > 0.01) { digMarks(dt); zoneHud(); }
     else hudState.zone.n = 0;
     if (!PH && hudState.wDig > 0.01) zoneTag(dt); else hudState.zoneTag.a = 0;   // phones: no zone tag (it sat on the machine and the cut / fill labels)
@@ -1079,7 +1117,7 @@ export async function createSolutions({ THREE, host, root = host, quality = 'hig
     },
     // QA: camera pose (position + forward), the dig, the crew and the field
     camState() { camera.getWorldDirection(v4); return { p: camera.position.toArray(), d: v4.toArray(), fov: camera.fov }; },
-    qa: { assign, plan, dig, crew, haul, trucks, field, SAFE, base, gov, hudState, hud, renderer, project, SHOT, TUNE, U, ZONES, exc, loader, roller, camera, refit() { refit(); }, govTick(dt) { gov.real = true; clockT += dt; governor(dt); },
+    qa: { zlines: { draw: zDraw, job: zJob }, assign, plan, dig, crew, haul, trucks, field, SAFE, base, gov, hudState, hud, renderer, project, SHOT, TUNE, U, ZONES, exc, loader, roller, camera, refit() { refit(); }, govTick(dt) { gov.real = true; clockT += dt; governor(dt); },
       get shroud() { return shroud; }, loadShroud: () => { shroudQ = true; return loadShroud(); }, camHold(o) { camOv = o || null; },
       setLevel(l) { gov.level = l; applyLevel(); },
       // dots the vertex shader works on in this view: submitted, inside the (margin 1.75) cull box. CPU estimate with the existing height only
